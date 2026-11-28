@@ -182,7 +182,7 @@ class ToolPanel(QWidget):
         self.blue_ratio_slider = LabeledSlider("Blue Ratio",
                                                0.0, 3.0, 0.86, 300,
                                                "#ccccff")
-        self.contrast_slider = LabeledSlider("Contrast",
+        self.contrast_slider = LabeledSlider("Development Time",
                                              0.0, 5.0, 1.0, 300)
         self.estimate_ratios_button = QPushButton("Estimate Ratios (Crop-Dependent)")
         inversion_layout.addLayout(checkbox_layout)

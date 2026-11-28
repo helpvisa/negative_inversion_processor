@@ -298,7 +298,7 @@ class ProcessingPipeline(QObject):
             # apply black point compensation
             self.grade_inter = np.clip(self.grade_inter - ep.bpc,
                                        a_min=1e-3, a_max=None) / (1 - ep.bpc)
-            # restoration_gamma = math.log(0.1) / math.log((0.1 - ep.bpc) / (1 - ep.bpc))
+            # restoration_gamma = math.log(ep.bpc + 0.01) / math.log(((ep.bpc + 0.01) - ep.bpc) / (1 - ep.bpc))
             # self.grade_inter = np.power(self.grade_inter, restoration_gamma)
 
         def proceed():

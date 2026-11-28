@@ -30,7 +30,8 @@ RAW_EXTENSIONS = [
     "tif", "tiff", "3fr", "ari", "arw", "bay", "bmq", "braw", "cap", "iiq",
     "eip", "cr2", "cr3", "crw", "dcs", "dcr", "drf", "k25", "kdc", "dng", "erf",
     "fff", "gpr", "mdc", "mef", "mos", "mrw", "nef", "nefx", "nrw", "orf", "pef",
-    "ptx", "pxn", "r3d", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f"
+    "ptx", "pxn", "r3d", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
+    "ori"
 ]
 
 # index of photos that have been loaded
