@@ -75,10 +75,13 @@ class PrimaryImageView(QWidget):
                                           preview_image), axis=-1)
             display_image, _ = linear_to_sRGB(preview_image)
             display_image = np.clip(display_image, a_min=0, a_max=1)
-            q_image = QImage(np.multiply(display_image, 255).astype(np.uint8),
-                             display_image.shape[1],
-                             display_image.shape[0],
-                             3 * display_image.shape[1],
+            display_image = np.multiply(display_image, 255).astype(np.uint8)
+            contiguous_display_image = np.ascontiguousarray(display_image,
+                                                            dtype=np.uint8)
+            q_image = QImage(contiguous_display_image,
+                             contiguous_display_image.shape[1],
+                             contiguous_display_image.shape[0],
+                             3 * contiguous_display_image.shape[1],
                              QImage.Format.Format_RGB888)
             return q_image
 
@@ -119,15 +122,22 @@ class ToolPanel(QWidget):
         self.ffc_button = QPushButton("Load FFC")
         self.ffc_layout.addWidget(self.ffc_label)
         self.ffc_layout.addWidget(self.ffc_button)
-        self.crop_inset_slider = LabeledSlider("Crop Inset",
-                                               0.0, 1.0, 1.0, 300)
-        self.crop_shift_layout = QHBoxLayout()
-        self.crop_shift_h_slider = LabeledSlider("Horizontal Shift",
-                                                 -0.5, 0.5, 0.0, 1000)
-        self.crop_shift_v_slider = LabeledSlider("Vertical Shift",
-                                                 -0.5, 0.5, 0.0, 1000)
-        self.crop_shift_layout.addWidget(self.crop_shift_h_slider)
-        self.crop_shift_layout.addWidget(self.crop_shift_v_slider)
+        self.crop_angle_slider = LabeledSlider("Straighten",
+                                               -25.0, 25.0, 0.0, 500)
+        self.crop_size_layout = QHBoxLayout()
+        self.crop_width_slider = LabeledSlider("Crop Width",
+                                               0.0, 1.0, 1.0, 1000)
+        self.crop_height_slider = LabeledSlider("Crop Height",
+                                               0.0, 1.0, 1.0, 1000)
+        self.crop_size_layout.addWidget(self.crop_width_slider)
+        self.crop_size_layout.addWidget(self.crop_height_slider)
+        self.crop_offset_layout = QHBoxLayout()
+        self.crop_offset_x_slider = LabeledSlider("Center X Offset",
+                                                  -0.5, 0.5, 0.0, 2000)
+        self.crop_offset_y_slider = LabeledSlider("Center Y Offset",
+                                                  -0.5, 0.5, 0.0, 2000)
+        self.crop_offset_layout.addWidget(self.crop_offset_x_slider)
+        self.crop_offset_layout.addWidget(self.crop_offset_y_slider)
         self.pre_inv_orientation_layout = QHBoxLayout()
         self.pre_inv_rotate_left = QPushButton("Rotate Left")
         self.pre_inv_rotate_right = QPushButton("Rotate Right")
@@ -149,15 +159,18 @@ class ToolPanel(QWidget):
         self.pre_inv_wb_picker = ColorPicker("Dmin - Base Color", Stage.PRE_INV,
                                              hide_value=True)
         pre_inversion_layout.addLayout(self.ffc_layout)
-        pre_inversion_layout.addWidget(self.crop_inset_slider)
-        pre_inversion_layout.addLayout(self.crop_shift_layout)
+        pre_inversion_layout.addWidget(self.crop_angle_slider)
+        pre_inversion_layout.addLayout(self.crop_size_layout)
+        pre_inversion_layout.addLayout(self.crop_offset_layout)
         pre_inversion_layout.addLayout(self.pre_inv_orientation_layout)
         pre_inversion_layout.addLayout(self.base_color_layout)
         pre_inversion_layout.addWidget(self.pre_inv_wb_picker)
         pre_inversion_groupbox.setLayout(pre_inversion_layout)
-        self.tools.extend([self.crop_inset_slider,
-                           self.crop_shift_h_slider,
-                           self.crop_shift_v_slider,
+        self.tools.extend([self.crop_angle_slider,
+                           self.crop_width_slider,
+                           self.crop_height_slider,
+                           self.crop_offset_x_slider,
+                           self.crop_offset_y_slider,
                            self.pre_inv_rotate_left,
                            self.pre_inv_rotate_right,
                            self.pre_inv_wb_red,
@@ -534,9 +547,11 @@ class EditingDisplay(QWidget):
         ep = self.edit_params
         tp = self.tool_panel
         ep.ffc_image = tp.ffc_label.text()
-        ep.crop_inset = tp.crop_inset_slider.value()
-        ep.crop_shift_h = tp.crop_shift_h_slider.value()
-        ep.crop_shift_v = tp.crop_shift_v_slider.value()
+        ep.crop_angle = tp.crop_angle_slider.value()
+        ep.crop_width = tp.crop_width_slider.value()
+        ep.crop_height = tp.crop_height_slider.value()
+        ep.crop_offset_x = tp.crop_offset_x_slider.value()
+        ep.crop_offset_y = tp.crop_offset_y_slider.value()
         ep.skip_inversion = tp.skip_inversion_checkbox.isChecked()
         ep.bw_mode = tp.bw_checkbox.isChecked()
         ep.base_color_xy = tp.pre_inv_wb_picker.value()
@@ -576,9 +591,11 @@ class EditingDisplay(QWidget):
         ep = self.edit_params
         tp = self.tool_panel
         tp.ffc_label.setText(ep.ffc_image)
-        tp.crop_inset_slider.setValue(ep.crop_inset)
-        tp.crop_shift_h_slider.setValue(ep.crop_shift_h)
-        tp.crop_shift_v_slider.setValue(ep.crop_shift_v)
+        tp.crop_angle_slider.setValue(ep.crop_angle)
+        tp.crop_width_slider.setValue(ep.crop_width)
+        tp.crop_height_slider.setValue(ep.crop_height)
+        tp.crop_offset_x_slider.setValue(ep.crop_offset_x)
+        tp.crop_offset_y_slider.setValue(ep.crop_offset_y)
         tp.skip_inversion_checkbox.setChecked(ep.skip_inversion)
         tp.bw_checkbox.setChecked(ep.bw_mode)
         if None is not ep.base_color:

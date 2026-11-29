@@ -138,6 +138,49 @@ def rotate_image(image_data, direction):
     return np.rot90(image_data, k=direction)
 
 
+def straighten_image(image_data, angle: float, fast_mode: bool = False):
+    if angle == 0.0:
+        return image_data
+    sample_mode = Image.Resampling.BILINEAR if fast_mode else Image.Resampling.BICUBIC
+    # PIL handles straigthening ootb
+    # rotates counter-clockwise if angle > 0, so we invert for intuitive feel
+    if image_data.ndim < 3:
+        plane = np.ascontiguousarray(image_data, dtype=np.float32)
+        rotated = Image.fromarray(plane).rotate(-angle,
+                                                resample=sample_mode,
+                                                expand=False,
+                                                fillcolor=0.0)
+        result = np.asarray(rotated, dtype=np.float32)
+        return result
+    # PIL only supports grayscale images when using floating-point math
+    # rotate each channel separately and recombine
+    channels = []
+    for c in range(image_data.shape[2]):
+        plane = np.ascontiguousarray(image_data[:, :, c], dtype=np.float32)
+        rotated = Image.fromarray(plane).rotate(-angle,
+                                                resample=sample_mode,
+                                                expand=False,
+                                                fillcolor=0.0)
+        channels.append(np.asarray(rotated, dtype=np.float32))
+    result = np.stack(channels, axis=2)
+    return result
+
+
+def crop_image(image_data,
+               crop_width: float, crop_height: float,
+               offset_x: float = 0.0, offset_y: float = 0.0):
+    if crop_width >= 1.0 and crop_height >= 1.0:
+        return image_data
+    height, width = image_data.shape[:2]
+    target_w = max(1, min(width, int(round(width * crop_width))))
+    target_h = max(1, min(height, int(round(height * crop_height))))
+    center_x = (width * 0.5) + (offset_x * width)
+    center_y = (height * 0.5) + (offset_y * height)
+    start_x = max(0, min(int(round(center_x - target_w * 0.5)), width - target_w))
+    start_y = max(0, min(int(round(center_y - target_h * 0.5)), height - target_h))
+    return image_data[start_y:start_y + target_h, start_x:start_x + target_w]
+
+
 # many of the functions below should probably be altered to directly modify
 # image data instead of passing it all around and here and there
 # it would save on a lot of memory shuffling!

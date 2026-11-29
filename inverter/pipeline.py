@@ -33,6 +33,7 @@ from deepdiff import DeepDiff
 from threads import WorkerThreadPool
 from edit_params import EditParams, Stage
 from processing import (load_raw_image, save_image, rotate_image,
+                        straighten_image, crop_image,
                         white_balance, density_balance,
                         average_sample_point,
                         invert_to_density, to_density, density_to_luminance,
@@ -95,6 +96,7 @@ class ProcessingPipeline(QObject):
                 # wait until the ffc image is actually loaded
                 self.threadpool.waitForDone()
             self.pre_inv_process(preview=True)
+            update_sidecar(self.currently_loaded_filename)
         else:
             difference = DeepDiff(self.edit_params, new_edit_params)
             if difference:
@@ -112,8 +114,9 @@ class ProcessingPipeline(QObject):
                     type_changes = difference['type_changes']
                 # change occurred in pre_inv_process
                 pre_inv_changes = ['root.ffc_image', 'root.rotation',
-                                   'root.crop_inset', 'root.crop_shift_v',
-                                   'root.crop_shift_h', 'root.base_color',
+                                   'root.crop_angle', 'root.crop_offset_x',
+                                   'root.crop_offset_y', 'root.crop_width',
+                                   'root.crop_height', 'root.base_color',
                                    'root.base_color[0]', 'root.base_color[1]',
                                    'root.base_color[2]']
                 inv_changes = ['root.skip_inversion']
@@ -167,39 +170,17 @@ class ProcessingPipeline(QObject):
                 elif self.ffc_image is not None:
                     self.rotation_inter = apply_ffc(self.rotation_inter,
                                                     self.ffc_image)
-            # apply crop inset
-            if ep.crop_inset < 1.0:
-                crop_height = int(self.raw_height * self.preview_scale * ep.crop_inset)
-                crop_width = int(self.raw_width * self.preview_scale * ep.crop_inset)
-                crop_start_y = int(self.raw_height * self.preview_scale - crop_height) // 2
-                crop_start_y += int(ep.crop_shift_v * self.raw_height * self.preview_scale)
-                if crop_start_y < 0:
-                    crop_start_y = 0
-                if crop_start_y > self.raw_height:
-                    crop_start_y = self.raw_height
-                crop_end_y = crop_start_y + crop_height
-                crop_end_y += int(ep.crop_shift_v * self.raw_height * self.preview_scale)
-                if crop_end_y < 0:
-                    crop_end_y = 0
-                if crop_end_y > self.raw_height:
-                    crop_end_y = self.raw_height
-                crop_start_x = int(self.raw_width * self.preview_scale - crop_width) // 2
-                crop_start_x += int(ep.crop_shift_h * self.raw_width * self.preview_scale)
-                if crop_start_x < 0:
-                    crop_start_x = 0
-                if crop_start_x > self.raw_width:
-                    crop_start_x = self.raw_width
-                crop_end_x = crop_start_x + crop_width
-                crop_end_x += int(ep.crop_shift_h * self.raw_width * self.preview_scale)
-                if crop_end_x < 0:
-                    crop_end_x = 0
-                if crop_end_x > self.raw_width:
-                    crop_end_x = self.raw_width
-                self.rotation_inter = self.rotation_inter[crop_start_y:crop_end_y,
-                                                          crop_start_x:crop_end_x]
             # apply rotation
             self.rotation_inter = rotate_image(self.rotation_inter,
                                                ep.rotation)
+            self.rotation_inter = straighten_image(self.rotation_inter,
+                                                   ep.crop_angle,
+                                                   fast_mode=preview)
+            self.rotation_inter = crop_image(self.rotation_inter,
+                                             ep.crop_width,
+                                             ep.crop_height,
+                                             ep.crop_offset_x,
+                                             ep.crop_offset_y)
             # apply white balance
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(self.rotation_inter,
@@ -365,7 +346,6 @@ class ProcessingPipeline(QObject):
 
         def process_and_save():
             working_image = load_raw_image(image_to_save).astype(np.float32)
-            current_height, current_width, _ = working_image.shape
             ep = EditParams()
             ep = load_params_from_sidecar(image_to_save)
             # pre-inversion
@@ -373,37 +353,15 @@ class ProcessingPipeline(QObject):
             if ep.ffc_image:
                 loaded_ffc_raw = load_raw_image(ep.ffc_image).astype(np.float32)
                 working_image = apply_ffc(working_image, loaded_ffc_raw)
-            # apply crop inset
-            if ep.crop_inset < 1.0:
-                crop_height = int(current_height * ep.crop_inset)
-                crop_width = int(current_width * ep.crop_inset)
-                crop_start_y = int(current_height - crop_height) // 2
-                crop_start_y += int(ep.crop_shift_v * current_width)
-                if crop_start_y < 0:
-                    crop_start_y = 0
-                if crop_start_y > current_height:
-                    crop_start_y = current_height
-                crop_end_y = crop_start_y + crop_height
-                crop_end_y += int(ep.crop_shift_v * current_width)
-                if crop_end_y < 0:
-                    crop_end_y = 0
-                if crop_end_y > current_height:
-                    crop_end_y = current_height
-                crop_start_x = int(current_width - crop_width) // 2
-                crop_start_x += int(ep.crop_shift_h * current_width)
-                if crop_start_x < 0:
-                    crop_start_x = 0
-                if crop_start_x > current_width:
-                    crop_start_x = current_width
-                crop_end_x = crop_start_x + crop_width
-                crop_end_x += int(ep.crop_shift_h * current_width)
-                if crop_end_x < 0:
-                    crop_end_x = 0
-                if crop_end_x > current_width:
-                    crop_end_x = current_width
-                working_image = working_image[crop_start_y:crop_end_y,
-                                              crop_start_x:crop_end_x]
             working_image = rotate_image(working_image, ep.rotation)
+            working_image = straighten_image(working_image,
+                                             ep.crop_angle,
+                                             fast_mode=False)
+            working_image = crop_image(working_image,
+                                       ep.crop_width,
+                                       ep.crop_height,
+                                       ep.crop_offset_x,
+                                       ep.crop_offset_y)
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(working_image,
                                               rgb_value=ep.base_color)

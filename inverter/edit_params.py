@@ -34,9 +34,11 @@ class EditParams:
     # correct the current image
     ffc_image: str = None
     rotation: int = 0
-    crop_inset: float = 1.0
-    crop_shift_h: float = 0.0
-    crop_shift_v: float = 0.0
+    crop_angle: float = 0.0
+    crop_width: float = 1.0
+    crop_height: float = 1.0
+    crop_offset_x: float = 0.0
+    crop_offset_y: float = 0.0
 
     # --- inversion parameters
     skip_inversion: bool = False
