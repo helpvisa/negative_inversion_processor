@@ -45,7 +45,7 @@ def load_raw_image(path, fast_mode=False):
             if is_m43:
                 print(f"m43 sensor detected ({is_m43}), using pre-smoothing!",
                       file=sys.stderr)
-                fbdd_nr_mode = rawpy.FBDDNoiseReductionMode.Off
+                fbdd_nr_mode = rawpy.FBDDNoiseReductionMode.Full
             else:
                 print("NOT m43 sensor.",
                       file=sys.stderr)
