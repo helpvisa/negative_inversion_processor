@@ -76,15 +76,16 @@ class PrimaryImageView(QWidget):
                 preview_image = np.stack((preview_image,
                                           preview_image,
                                           preview_image), axis=-1)
-            display_image = linear_to_sRGB(preview_image)
-            display_image = np.clip(display_image, a_min=0, a_max=1)
-            display_image = np.multiply(display_image, 255).astype(np.uint8)
-            contiguous_display_image = np.ascontiguousarray(display_image,
-                                                            dtype=np.uint8)
-            q_image = QImage(contiguous_display_image,
-                             contiguous_display_image.shape[1],
-                             contiguous_display_image.shape[0],
-                             3 * contiguous_display_image.shape[1],
+            linear_to_sRGB(preview_image, out=preview_image)
+            np.clip(preview_image, a_min=0, a_max=1, out=preview_image)
+            display_image = np.ascontiguousarray(np.multiply(preview_image, 255).astype(np.uint8),
+                                                 dtype=np.uint8)
+            # immediately free memory
+            del preview_image
+            q_image = QImage(display_image,
+                             display_image.shape[1],
+                             display_image.shape[0],
+                             3 * display_image.shape[1],
                              QImage.Format.Format_RGB888)
             return q_image
 

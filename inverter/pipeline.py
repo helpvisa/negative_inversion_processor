@@ -352,6 +352,8 @@ class ProcessingPipeline(QObject):
             if ep.ffc_image:
                 loaded_ffc_raw = load_raw_image(ep.ffc_image)
                 apply_ffc(working_image, loaded_ffc_raw, out=working_image)
+                # immediately free memory
+                del loaded_ffc_raw
             working_image = rotate_image(working_image, ep.rotation)
             straighten_image(working_image,
                              ep.crop_angle,
@@ -453,6 +455,8 @@ class ProcessingPipeline(QObject):
                 self.messageRaised.emit("Rec.2020 profile not found on disk; "
                                         "image being saved with no profile.")
             save_image(working_image, output_path, image_format, save_profile)
+            # immediately free memory
+            del working_image
             self.saveFinished.emit()
             self.messageRaised.emit(f"Finished writing {image_to_save} to {output_path}.")
 
