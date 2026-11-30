@@ -25,6 +25,7 @@ orderly-set==5.5.0
 packaging==26.2
 pillow==12.2.0
 platformdirs==4.13.5
+psutil==7.2.2
 Pygments==2.21.0
 pyinstaller==6.22.3
 pyinstaller-hooks-contrib==2026.10

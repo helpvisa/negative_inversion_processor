@@ -382,7 +382,7 @@ class ColorPicker(QWidget):
             self._color = color
             label_value = "    "
             # get final sRGB colour to use for preview
-            sRGB_color, _ = linear_to_sRGB(color)
+            sRGB_color = linear_to_sRGB(color)
             color_clipped = np.clip(sRGB_color, max=1.0, min=0.0) * 255
             self.value_display.setStyleSheet(f"background-color: rgb({color_clipped[0]}, {color_clipped[1]}, {color_clipped[2]});")
             self.colorChanged.emit(color)

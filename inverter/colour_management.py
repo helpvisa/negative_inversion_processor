@@ -13,17 +13,17 @@
 # You should have received a copy of the GNU General Public License along with
 # Negative Inversion Processor. If not, see <https://www.gnu.org/licenses/>. 
 
+import os
 import sys
-import math
 import numpy as np
-import PyOpenColorIO as ocio
 from functools import partial
+from processing import chunk_row_step
 from helpers import float_dtype
+from global_vars import LUT_CACHE
 from scipy.ndimage import map_coordinates
-from colour import (RGB_to_XYZ, XYZ_to_RGB, RGB_to_RGB,
-                    RGB_COLOURSPACES, CCS_ILLUMINANTS,
-                    cctf_encoding, cctf_decoding, read_LUT, models)
-from PIL import ImageCms
+from colour import (matrix_RGB_to_RGB, RGB_COLOURSPACES,
+                    cctf_encoding, cctf_decoding,
+                    read_LUT, models)
 
 
 # create a custom gamma 2.4 Rec.709 colourspace for common LUTs
@@ -52,7 +52,60 @@ def get_supported_colour_profiles():
     return sorted(RGB_COLOURSPACES.keys())
 
 
-def aces_tonemap(image_data, toe: float = 0.0):
+def transform_rgb_chunk(chunk, cs_i, cs_o, mat_T):
+    working_dtype = float_dtype(chunk)
+    if cs_i.cctf_decoding is not None:
+        linear = cs_i.cctf_decoding(chunk)
+    else:
+        linear = np.asarray(chunk, dtype=working_dtype)
+    converted = linear @ mat_T
+    if cs_o.cctf_encoding is not None:
+        return cs_o.cctf_encoding(converted)
+    return converted
+
+
+def get_lut_planes(lut_name: str) -> tuple[tuple[np.ndarray,
+                                                 np.ndarray,
+                                                 np.ndarray],
+                                           int]:
+    mtime_ns = os.stat(lut_name).st_mtime_ns
+    cached = LUT_CACHE.get(lut_name)
+    if cached is not None and cached[0] == mtime_ns:
+        return cached[1], cached[2]
+    lut = read_LUT(lut_name)
+    table = np.asarray(lut.table, dtype=np.float32)
+    # ... expands to include arbitrary numbers of colour channels
+    # i.e. 1D or 3D LUTs supported
+    planes = tuple(np.ascontiguousarray(table[..., c]) for c in range(3))
+    lut_size = int(table.shape[0])
+    # flush cache if it grows too large
+    if len(LUT_CACHE) >= 8:
+        LUT_CACHE.clear()
+    LUT_CACHE[lut_name] = (mtime_ns, planes, lut_size)
+    return planes, lut_size
+
+
+def interpolate_lut_planes_inplace(chunk: np.ndarray,
+                                   planes: tuple[np.ndarray,
+                                                 np.ndarray,
+                                                 np.ndarray],
+                                   lut_size: int,
+                                   coords_buf: np.ndarray,
+                                   out_c_buf: np.ndarray) -> None:
+    # get total chunk size (x*y) and reshape to flat array
+    n = chunk.shape[0] * chunk.shape[1]
+    flat = chunk.reshape(n, 3)
+    scale = np.float32(lut_size - 1.0)
+    coords = coords_buf[:, :n]
+    out_c = out_c_buf[:n]
+    np.multiply(flat.T, scale, out=coords)
+    for c in range(3):
+        map_coordinates(planes[c], coords, order=1, mode='nearest',
+                        output=out_c, prefilter=False)
+        flat[:, c] = out_c
+
+
+def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
     """
     ACES-style tonemapping from HDR to 0.0 <-> 1.0.
     Converts to ACES colour space before re-converting back to Linear Rec.2020.
@@ -62,6 +115,11 @@ def aces_tonemap(image_data, toe: float = 0.0):
     """
     # determine precision of input_data
     working_dtype = float_dtype(image_data)
+    # and if image is grayscale
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
+
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
     
     # linear rec.2020 -> aces matrix
     mat_in = ACES_MAT_IN.astype(working_dtype, copy=False)
@@ -69,68 +127,25 @@ def aces_tonemap(image_data, toe: float = 0.0):
     # aces -> linear rec.2020 matrix
     mat_out = ACES_MAT_OUT.astype(working_dtype, copy=False)
 
-    v = image_data
-    
-    # apply linear rec.2020 -> aces
-    # mat_in.T makes sure numpy respects array shape
-    # skip if image is grayscale (only 1 dimension)
-    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
-    if not is_grayscale:
-        v = v @ mat_in.T
-
-    a = v * (v + 0.0245786) - (0.000090537 * toe)
-    b = v * (0.983729 * v + 0.4329510) + 0.238081
-    tonemapped = a / b
-
-    # apply aces -> linear rec.2020
-    out_data = tonemapped
-    if not is_grayscale:
-        out_data = out_data @ mat_out.T
-    return np.clip(out_data, 0.0, 1.0)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        v = np.asarray(image_data[y:y + step], dtype=working_dtype)
+        # apply linear rec.2020 -> aces
+        # mat_in.T makes sure numpy respects array shape
+        # skip if image is grayscale (only 1 dimension)
+        if not is_grayscale:
+            v = v @ mat_in.T
+        a = v * (v + 0.0245786) - (0.000090537 * toe)
+        b = v * (0.983729 * v + 0.4329510) + 0.238081
+        np.divide(a, b, out=a)
+        # apply aces -> linear rec.2020
+        out_chunk = a @ mat_out.T if not is_grayscale else a
+        np.clip(out_chunk, 0.0, 1.0, out=out_chunk)
+        out[y:y + step] = out_chunk
+    return out
 
 
-def sigmoid_paper_response(value, magnitude,
-                           film_fog, film_power,
-                           paper_exp, paper_power) -> float:
-    clamped_val = math.max(value, 0.0)
-    film_response = math.pow(film_fog + clamped_val, film_power)
-    paper_response = magnitude * math.pow(film_response / (paper_exp + film_response),
-                                          paper_power)
-    if math.isnan(paper_response):
-        return magnitude
-    return paper_response
-
-
-def sigmoid_tonemap(image_data,
-                    white_target=1.0, black_target=0.0152,
-                    contrast=1.5, skew=-0.2, hue_preservation=0.0,
-                    red_inset=0.1, green_inset=0.1, blue_inset=0.15,
-                    # rotations are in radians (2deg, -1deg, -3deg)
-                    red_rot=0.0350, green_rot=-0.0175, blue_rot=-0.0524,
-                    purity=0.0):
-    """
-    Sigmoid-style tonemapper inspired by darktable. Defaults based on "smooth"
-    preset.
-
-    https://github.com/darktable-org/darktable/blob/master/src/iop/sigmoid.c
-    """
-    # calculate reference values
-    middle_gray = 0.1845
-    film_power = contrast
-    paper_power = 1.0
-    magnitude = 1.0
-    film_fog = 1.0
-    paper_exposure = math.pow(film_fog + middle_gray, film_power) * ((magnitude / middle_gray) - 1.0)
-    delta = 1e-6
-    # slope = 
-
-    red = image_data[:, :, 0]
-    green = image_data[:, :, 1]
-    blue = image_data[:, :, 2]
-    # response_r = red.pow(,)
-
-
-def linear_to_ACEScct(image_data):
+def linear_to_ACEScct(image_data, out: np.ndarray = None):
     """
     Convert the given image data's transfer function from linear to ACEScct.
 
@@ -140,45 +155,60 @@ def linear_to_ACEScct(image_data):
 
     This is purely a difference in the transfer function
     """
-    cct_image = cctf_encoding(image_data, function='ACEScct')
-    return cct_image
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        out[y:y + step] = cctf_encoding(image_data[y:y + step],
+                                        function='ACEScct')
+    return out
 
 
-def acescct_to_linear(image_data):
+def acescct_to_linear(image_data, out: np.ndarray = None):
     """
     Convert the given image data's transfer function from ACEScct to
     linear. See note in `linear_to_ACEScct` above.
     """
-    linear_image = cctf_decoding(image_data, function='ACEScct')
-    # clamp the minimum value to 0.0; sometimes ACEScct likes to return negative
-    # values here when re-linearizing. Is clamping evil? Not sure, but it looks
-    # much much better
-    return np.maximum(linear_image, 0.0)
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        linear_chunk = cctf_decoding(image_data[y:y + step],
+                                     function='ACEScct')
+        # clamp the minimum value to 0.0; sometimes ACEScct likes to return negative
+        # values here when re-linearizing. Is clamping evil? Not sure, but it looks
+        # much much better
+        np.maximum(linear_chunk, 0.0, out=linear_chunk)
+        out[y:y + step] = linear_chunk
+    return out
 
 
-def convert_colourspace(image_data, input_colourspace, output_colourspace):
+def convert_colourspace(image_data, input_colourspace, output_colourspace,
+                        out: np.ndarray = None):
     """
     Convert from any supported 'input_colourspace' to any supported
     'output_colourspace'. Preserves grayscale.
     """
     supported_profiles = get_supported_colour_profiles()
+    working_dtype = float_dtype(image_data)
     if input_colourspace in supported_profiles and \
        output_colourspace in supported_profiles:
-        is_grayscale = True if image_data.ndim < 3 else False
-        input_image = image_data
-        if is_grayscale:
-            input_image = np.stack((image_data,
-                                    image_data,
-                                    image_data), axis=-1)
-        output_image = RGB_to_RGB(input_image,
-                                  RGB_COLOURSPACES[input_colourspace],
-                                  RGB_COLOURSPACES[output_colourspace],
-                                  chromatic_adaptation_transform="CAT02",
-                                  apply_cctf_decoding=True,
-                                  apply_cctf_encoding=True)
-        if is_grayscale:
-            output_image = output_image[:, :, 1]
-        return output_image
+        cs_i = RGB_COLOURSPACES[input_colourspace]
+        cs_o = RGB_COLOURSPACES[output_colourspace]
+        mat_T = matrix_RGB_to_RGB(cs_i, cs_o,
+                                  chromatic_adaptation_transform="CAT02").T
+        is_grayscale = image_data.ndim < 3
+        if out is None:
+            out = np.empty(image_data.shape, dtype=working_dtype)
+        step = chunk_row_step(image_data.shape)
+        for y in range(0, image_data.shape[0], step):
+            sl = image_data[y:y + step]
+            rgb_in = np.stack((sl, sl, sl), axis=-1) if is_grayscale else sl
+            rgb_out = transform_rgb_chunk(rgb_in, cs_i, cs_o, mat_T)
+            out[y:y + step] = rgb_out[:, :, 1] if is_grayscale else rgb_out
+        return out
     print("ERROR: Cannot convert colourspace! Profile not suppported,"
           "Returning original, unconverted image.",
           file=sys.stderr)
@@ -186,106 +216,84 @@ def convert_colourspace(image_data, input_colourspace, output_colourspace):
 
 
 def interpolate_3d_lut(image_data: np.ndarray,
-                       lut_cube: np.ndarray) -> np.ndarray:
+                       planes: tuple[tuple[np.ndarray,
+                                           np.ndarray,
+                                           np.ndarray],
+                                     int],
+                       out: np.ndarray = None) -> np.ndarray:
     """
     Apply 3D LUT with trilinear interpolation across image_data.
     Assumed input range is 0.0 <-> 1.0 with 3D shape.
     """
-    lut_size = lut_cube.shape[0]
-    scale = lut_size - 1.0
-    coords = (image_data * scale).reshape(-1, 3).T
-    out = np.empty_like(coords)
-    for c in range(3):
-        map_coordinates(lut_cube[..., c],
-                        coords,
-                        order=1,
-                        mode='nearest',
-                        output=out[c])
-    return out.T.reshape(image_data.shape)
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    step = chunk_row_step(image_data.shape)
+    # spin up some reusable buffers to perform in-place interpolation
+    chunk_rows = min(step, image_data.shape[0])
+    pixels_per_row = int(np.prod(image_data.shape[1:-1])) if image_data.ndim > 2 else 1
+    max_n = chunk_rows * pixels_per_row
+    coords_buf = np.empty((3, max_n), dtype=working_dtype)
+    out_c_buf = np.empty(max_n, dtype=working_dtype)
+    for y in range(0, image_data.shape[0], step):
+        sl = np.array(image_data[y:y + step], dtype=working_dtype)
+        interpolate_lut_planes_inplace(sl, planes[0], planes[1],
+                                       coords_buf, out_c_buf)
+        out[y:y + step] = sl
+    return out
 
 
-def apply_lut(image_data, input_colourspace, output_colourspace, lut_name):
+def apply_lut(image_data, input_colourspace, output_colourspace, lut_name,
+              out: np.ndarray = None):
     """
     Apply 3D LUT, accounting for input and output colourspaces.
     """
-    lut = read_LUT(lut_name)
-    # reshape image_data into flat 0-dimension list
-    is_grayscale = True if image_data.ndim < 3 else False
-    input_image = image_data
+    working_dtype = float_dtype(image_data)
+    planes, lut_size = get_lut_planes(lut_name)
+    is_grayscale = image_data.ndim < 3
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    input_image = np.stack((image_data,
+                            image_data,
+                            image_data),
+                           axis=-1) if is_grayscale else image_data
+    work_image = convert_colourspace(input_image,
+                                     "ITU-R BT.2020", input_colourspace)
+    interpolate_3d_lut(work_image, (planes, lut_size), out=work_image)
+    convert_colourspace(work_image.reshape(input_image.shape),
+                        output_colourspace, "ITU-R BT.2020",
+                        out=work_image)
     if is_grayscale:
-        input_image = np.stack((image_data,
-                                image_data,
-                                image_data), axis=-1)
-    ref_image = convert_colourspace(input_image,
-                                    "ITU-R BT.2020", input_colourspace)
-    # flat_image = ref_image.reshape(-1, 3)
-
-    # graded_image = lut.apply(flat_image)
-    graded_image = interpolate_3d_lut(ref_image, lut.table)
-    final_image = convert_colourspace(graded_image.reshape(input_image.shape),
-                                      output_colourspace, "ITU-R BT.2020")
-    if is_grayscale:
-        final_image = final_image[:, :, 1]
-    return final_image
+        work_image = work_image[:, :, 1]
+    return work_image
 
 
-def linear_to_sRGB(image_data):
+def linear_to_sRGB(image_data, out: np.ndarray = None):
     """
     Convert the given image data from Linear Rec.2020 to sRGB.
-
-    Could probably be refactored to use RGB_to_RGB. Does it matter though?
     """
-    xyz_conversion = RGB_to_XYZ(
-        image_data,
-        RGB_COLOURSPACES['ITU-R BT.2020'],
-        CCS_ILLUMINANTS['CIE 1931 2 Degree Standard Observer']['D65'],
-        apply_cctf_decoding=False
-    )
-    sRGB_image = XYZ_to_RGB(
-        xyz_conversion,
-        RGB_COLOURSPACES['sRGB'],
-        apply_cctf_encoding=True
-    )
-    # create and return an sRGB colour profile along with it
-    sRGB_profile = ImageCms.createProfile("sRGB")
-    return sRGB_image, sRGB_profile
+    working_dtype = float_dtype(image_data)
+    bt2020_cs = RGB_COLOURSPACES['ITU-R BT.2020']
+    srgb_cs = RGB_COLOURSPACES['sRGB']
+    mat_T = (srgb_cs.matrix_XYZ_to_RGB @ bt2020_cs.matrix_RGB_to_XYZ).T
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        linear_srgb = np.asarray(image_data[y:y + step], dtype=working_dtype) @ mat_T
+        out[y:y + step] = srgb_cs.cctf_encoding(linear_srgb)
+    return out
 
 
-def convert_to_g22(image_data):
+def convert_to_g22(image_data, out: np.ndarray = None):
     """
     Convert the given grayscale image data with an sRGB-like gamma 2.2
     transfer function.
     """
-    return cctf_encoding(image_data, function='sRGB')
-
-
-def ocio_load_and_create_config(config_path=None) -> ocio.Config:
-    """
-    Load an OCIO config file from the given path, or fallback to the
-    config specified in the $OCIO environment variable.
-    """
-    if config_path:
-        config = ocio.Config.CreateFromFile(config_path)
-    else:
-        config = ocio.GetCurrentConfig()
-    return config
-
-
-def ocio_convert_colorspace(image_data, ocio_config, src, dest) -> None:
-    """
-    Convert from one colourspace to another using a given OCIO configuration.
-    """
-    processor = ocio_config.getProcessor(src, dest)
-    cpu_processor = processor.getDefaultCPUProcessor()
-    # directly modifies the image_data
-    cpu_processor.applyRGB(image_data)
-
-
-# icc actually not supported by Baker, so this is totally broken; DON'T USE!
-def ocio_bake_icc(ocio_config, src, dest) -> bytes:
-    baker = ocio.Baker()
-    baker.setConfig(ocio_config)
-    baker.setInputSpace(src)
-    baker.setTargetSpace(dest)
-    baker.setFormat("icc")
-    return baker.bake()
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        out[y:y + step] = cctf_encoding(image_data[y:y + step], function='sRGB')
+    return out

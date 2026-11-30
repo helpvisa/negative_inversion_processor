@@ -26,7 +26,6 @@
 import sys
 import math
 import numpy as np
-from pathlib import Path
 from scipy import ndimage
 from PySide6.QtCore import QObject, Signal, Slot
 from deepdiff import DeepDiff
@@ -403,11 +402,11 @@ class ProcessingPipeline(QObject):
             # working_image = np.power(working_image, restoration_gamma)
             # tonemap
             # ASC CDL
-            working_image = linear_to_ACEScct(working_image)
-            working_image = np.pow(np.maximum(working_image * ep.slope + ep.offset, 0.0),
-                                   ep.power)
-            working_image = acescct_to_linear(working_image)
-            working_image = np.pow(working_image, ep.final_contrast)
+            linear_to_ACEScct(working_image, out=working_image)
+            np.pow(np.maximum(working_image * ep.slope + ep.offset, 0.0),
+                   ep.power, out=working_image)
+            acescct_to_linear(working_image, out=working_image)
+            np.pow(working_image, ep.final_contrast, out=working_image)
             # apply final makeup gain
             exposure_gain = math.pow(2, ep.final_exposure)
             if not ep.bw_mode:
@@ -418,7 +417,7 @@ class ProcessingPipeline(QObject):
             else:
                 working_image *= exposure_gain
             if ep.tonemap:
-                working_image = aces_tonemap(working_image)
+                aces_tonemap(working_image, out=working_image)
             if ep.lut:
                 try:
                     lut_graded_image = apply_lut(working_image,
@@ -442,9 +441,9 @@ class ProcessingPipeline(QObject):
                     icc_name = "sRGB-elle-V4-g22.icc"
                 # also convert image to sRGB format
                 if working_image.ndim < 3:
-                    working_image = convert_to_g22(working_image)
+                    convert_to_g22(working_image, out=working_image)
                 else:
-                    working_image, _ = linear_to_sRGB(working_image)
+                    linear_to_sRGB(working_image, out=working_image)
             profile_path = "icc_profiles/" + icc_name
             try:
                 with open(get_resource_path(profile_path), "rb") as icc_file:

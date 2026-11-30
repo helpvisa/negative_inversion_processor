@@ -39,3 +39,7 @@ RAW_EXTENSIONS = [
 #   - file_name (index)
 #   - edit_params
 PHOTO_INDEX = dict()
+
+# cache of LUT files loaded from disk
+# use primarily in colour_management.py when applying LUTs in processing loop
+LUT_CACHE = dict()

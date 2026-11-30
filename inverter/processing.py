@@ -282,26 +282,34 @@ def divide_by_image(a_data: np.ndarray, b_data: np.ndarray,
     Used for flat-field correction.
     """
     result = np.zeros(a_data.shape, dtype=float_dtype(a_data)) if out is None else out
-    nz = b_data != 0
-    np.divide(a_data, b_data,
-              out=result,
-              where=nz)
-    # if rewriting in-place, division not performed where values of b == 0
-    # so, manually set these values to 0
-    # ~ == bitwise NOT
-    if out is not None and not nz.all():
-        result[~nz] = 0.0
+    step = chunk_row_step(a_data.shape)
+    for y in range(0, a_data.shape[0], step):
+        a_slice = a_data[y:y + step]
+        b_slice = b_data[y:y + step]
+        r_slice = result[y:y + step]
+        nz = b_slice != 0
+        np.divide(a_slice, b_slice, out=r_slice, where=nz)
+        # if rewriting in-place, division not performed where values of b == 0
+        # so, manually set these values to 0
+        # ~ == bitwise NOT
+        if out is not None and not nz.all():
+            r_slice[~nz] = 0.0
     return result
 
 
 def apply_ffc(image_data: np.ndarray, ffc_data: np.ndarray,
-              strength: float = 1.0, makeup_gain: bool = True) -> np.ndarray:
+              strength: float = 1.0, makeup_gain: bool = True,
+              out: np.ndarray = None) -> np.ndarray:
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
     print("Applying flat-field correction!", file=sys.stderr)
-    scalar = np.median(ffc_data)
-    corrected_image = divide_by_image(image_data, ffc_data) * strength
+    scalar = image_data.dtype.type(np.median(ffc_data))
+    working_strength = image_data.dtype.type(strength)
+    corrected_image = divide_by_image(image_data, ffc_data, out=out)
+    corrected_image = np.multiply(corrected_image, working_strength, out=out)
     # apply gain correction
     if makeup_gain:
-        corrected_image = corrected_image * scalar
+        corrected_image = np.multiply(corrected_image, scalar, out=out)
     return corrected_image
 
 
@@ -396,11 +404,13 @@ def density_to_luminance(image_data, scale=0.01, out: np.ndarray = None):
 
 
 def convert_to_grayscale(image_data, colourspace_weights):
-    return np.dot(image_data, colourspace_weights)
+    working_weights = np.asarray(colourspace_weights,
+                                 dtype=float_dtype(image_data))
+    return np.dot(image_data, working_weights)
 
 
 def convert_to_grayscale_from_g(image_data):
-    return image_data[:, :, 1]
+    return np.ascontiguousarray(image_data[:, :, 1])
 
 
 def find_brightest_luminance_spot(image_data, colourspace_weights):

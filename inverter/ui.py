@@ -13,7 +13,10 @@
 # You should have received a copy of the GNU General Public License along with
 # Negative Inversion Processor. If not, see <https://www.gnu.org/licenses/>. 
 
+import os
 import sys
+import time
+import psutil
 import numpy as np
 from pathlib import Path
 from PySide6.QtCore import Qt, Slot
@@ -28,10 +31,10 @@ from custom_widgets import ImageView, LabeledSlider, ColorPicker
 from colour_management import linear_to_sRGB, get_supported_colour_profiles
 from edit_params import EditParams, Stage
 from pipeline import ProcessingPipeline
-from processing import estimate_inversion_ratios, convert_to_grayscale
+from processing import estimate_inversion_ratios
 from sidecars import load_params_from_sidecar, update_sidecar
 from global_vars import (GLOBAL_FLAGS, PHOTO_INDEX, SAVE_FORMATS,
-                         RAW_EXTENSIONS, REC2020_WEIGHTS)
+                         RAW_EXTENSIONS)
 from helpers import get_resource_path
 
 
@@ -73,7 +76,7 @@ class PrimaryImageView(QWidget):
                 preview_image = np.stack((preview_image,
                                           preview_image,
                                           preview_image), axis=-1)
-            display_image, _ = linear_to_sRGB(preview_image)
+            display_image = linear_to_sRGB(preview_image)
             display_image = np.clip(display_image, a_min=0, a_max=1)
             display_image = np.multiply(display_image, 255).astype(np.uint8)
             contiguous_display_image = np.ascontiguousarray(display_image,
@@ -753,7 +756,7 @@ class EditingDisplay(QWidget):
         selected_path = QFileDialog.getExistingDirectory()
 
         def push_exports():
-            self.push_message("Initiating batch export!")
+            self.push_message("Initiating batch export.")
             batch_objs = []
             folder_path = Path(selected_path)
             images_to_export = 0
@@ -772,9 +775,36 @@ class EditingDisplay(QWidget):
             self.images_to_export = images_to_export
             self.performing_batch_export = True
             current_idx = 0
+            # determine number of available CPU threads
+            avail_cpus = os.cpu_count()
+            # reserve a thread for the OS
+            avail_cpus -= 1
+            # determine how much free memory we have
+            # use to calculate max # of allowed concurrent exports
+            # this is merely a general heuristic to avoid the feared OOM killer
+            mem = psutil.virtual_memory()
+            avail_bytes = mem.available
+            # ** == to the power of
+            avail_gb = avail_bytes / (1024 ** 3)
+            # assume we should reserve *some* memory space
+            avail_gb /= 1.2
+            print(f"{avail_gb:.2f}GB of memory available for use while exporting.",
+                  file=sys.stderr)
+            self.push_message(f"{avail_gb:.2f}GB of memory available for export use.")
+            # assume (in the worst case) that each scan requires 2GB to process
+            max_concurrent_exports = int(avail_gb / 2)
+            # don't over-stress low-core CPUs
+            if max_concurrent_exports > avail_cpus:
+                max_concurrent_exports = avail_cpus
+            if max_concurrent_exports < 1:
+                max_concurrent_exports = 1
+            print(f"Running {max_concurrent_exports} exports at a time, max.",
+                  file=sys.stderr)
+            self.push_message(f"Running {max_concurrent_exports} exports simultaneously."
+                              " Preparing queue...")
             while self.images_exported < self.images_to_export and \
                   current_idx < len(batch_objs):
-                if self.current_active_export_threads < 4:
+                if self.current_active_export_threads < max_concurrent_exports:
                     self.current_active_export_threads += 1
                     entry = batch_objs[current_idx]
                     PIPELINE.save_final_image(image_to_save=entry['entry_name'],
@@ -782,6 +812,8 @@ class EditingDisplay(QWidget):
                                               image_format=current_format,
                                               icc_profile=current_profile)
                     current_idx += 1
+                # sleep the thread to avoid spinlock
+                time.sleep(1.0)
             self.push_message("Pushed all images to render queue.")
 
         if selected_path:
@@ -872,6 +904,8 @@ if __name__ == "__main__":
     # wait for threads
     exit_code = app.exec()
     print("Waiting for all threads to finish!", file=sys.stderr)
+    # shut down any running threads
+    PIPELINE.threadpool.shutdown()
     PIPELINE.threadpool.waitForDone()
     print("All threads finished; exiting!", file=sys.stderr)
     sys.exit(exit_code)
