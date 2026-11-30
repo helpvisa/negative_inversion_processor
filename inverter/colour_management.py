@@ -18,6 +18,7 @@ import math
 import numpy as np
 import PyOpenColorIO as ocio
 from functools import partial
+from helpers import float_dtype
 from scipy.ndimage import map_coordinates
 from colour import (RGB_to_XYZ, XYZ_to_RGB, RGB_to_RGB,
                     RGB_COLOURSPACES, CCS_ILLUMINANTS,
@@ -34,6 +35,19 @@ rec709_gamma24.cctf_decoding = partial(models.gamma_function, exponent=2.4)
 RGB_COLOURSPACES[rec709_gamma24.name] = rec709_gamma24
 
 
+# define ACES tonemapping colourspaces
+ACES_MAT_IN = np.array([
+    [0.9465901, 0.0459193, 0.0074905],
+    [0.0127789, 0.9828225, 0.0043986],
+    [0.0152831, 0.0506650, 0.9340367]
+])
+ACES_MAT_OUT = np.array([
+    [0.9691157, 0.0255455, 0.0053380],
+    [0.0069938, 0.9806634, 0.0123411],
+    [0.0047768, -0.0381346, 1.0333577]
+])
+
+
 def get_supported_colour_profiles():
     return sorted(RGB_COLOURSPACES.keys())
 
@@ -46,19 +60,14 @@ def aces_tonemap(image_data, toe: float = 0.0):
     https://github.com/TheRealMJP/BakingLab/blob/master/BakingLab/ACES.hlsl
     See THIRD_PARTY_LICENSES.txt for more details.
     """
+    # determine precision of input_data
+    working_dtype = float_dtype(image_data)
+    
     # linear rec.2020 -> aces matrix
-    mat_in = np.array([
-        [0.9465901, 0.0459193, 0.0074905],
-        [0.0127789, 0.9828225, 0.0043986],
-        [0.0152831, 0.0506650, 0.9340367]
-    ])
+    mat_in = ACES_MAT_IN.astype(working_dtype, copy=False)
 
     # aces -> linear rec.2020 matrix
-    mat_out = np.array([
-        [0.9691157, 0.0255455, 0.0053380],
-        [0.0069938, 0.9806634, 0.0123411],
-        [0.0047768, -0.0381346, 1.0333577]
-    ])
+    mat_out = ACES_MAT_OUT.astype(working_dtype, copy=False)
 
     v = image_data
     

@@ -19,8 +19,23 @@ import tifffile
 import numpy as np
 from pathlib import Path
 from PIL import Image, ImageCms
-from helpers import determine_m43
+from helpers import determine_m43, float_dtype
 from global_vars import RAW_EXTENSIONS
+
+
+CHUNK_TARGET = 1048576  # roughly ~4MiB target strip
+
+
+def chunk_row_step(shape: tuple[int, ...]) -> int:
+    """
+    Chunk large arrays into ~4MB strips.
+    Allows for operating on large images incrementally, without over-allocating
+    memory to keep the entire image resident at once.
+    """
+    columns = shape[1] if len(shape) > 1 else 1
+    channels = shape[2] if len(shape) > 2 else 1
+    elements_per_row = max(1, columns * channels)
+    return max(1, min(shape[0], CHUNK_TARGET // elements_per_row))
 
 
 def load_raw_image(path, fast_mode=False):
@@ -138,31 +153,41 @@ def rotate_image(image_data, direction):
     return np.rot90(image_data, k=direction)
 
 
-def straighten_image(image_data, angle: float, fast_mode: bool = False):
+def straighten_image(image_data, angle: float, fast_mode: bool = False,
+                     inplace: bool = False):
     if angle == 0.0:
         return image_data
     sample_mode = Image.Resampling.BILINEAR if fast_mode else Image.Resampling.BICUBIC
+    working_dtype = float_dtype(image_data)
     # PIL handles straigthening ootb
     # rotates counter-clockwise if angle > 0, so we invert for intuitive feel
     if image_data.ndim < 3:
-        plane = np.ascontiguousarray(image_data, dtype=np.float32)
+        plane = np.ascontiguousarray(image_data, dtype=working_dtype)
         rotated = Image.fromarray(plane).rotate(-angle,
                                                 resample=sample_mode,
                                                 expand=False,
                                                 fillcolor=0.0)
-        result = np.asarray(rotated, dtype=np.float32)
+        if inplace:
+            image_data[...] = np.asarray(rotated, dtype=working_dtype)
+            # destroy the original memory pointer to free it (Image thing)
+            rotated.close()
+            return image_data
+        result = np.asarray(rotated, dtype=working_dtype).copy()
+        rotated.close()
         return result
     # PIL only supports grayscale images when using floating-point math
     # rotate each channel separately and recombine
-    channels = []
+    result = image_data if inplace else np.empty(image_data.shape,
+                                                 dtype=working_dtype)
+    plane = np.empty(image_data.shape[:2], dtype=working_dtype)
     for c in range(image_data.shape[2]):
-        plane = np.ascontiguousarray(image_data[:, :, c], dtype=np.float32)
+        np.copyto(plane, image_data[:, :, c])
         rotated = Image.fromarray(plane).rotate(-angle,
                                                 resample=sample_mode,
                                                 expand=False,
                                                 fillcolor=0.0)
-        channels.append(np.asarray(rotated, dtype=np.float32))
-    result = np.stack(channels, axis=2)
+        result[:, :, c] = np.asarray(rotated, dtype=working_dtype)
+        rotated.close()
     return result
 
 
@@ -184,65 +209,88 @@ def crop_image(image_data,
 # many of the functions below should probably be altered to directly modify
 # image data instead of passing it all around and here and there
 # it would save on a lot of memory shuffling!
-def apply_addition(image_data, adjustment: tuple[float, float, float]):
+def apply_addition(image_data, adjustment: tuple[float, float, float],
+                   out: np.ndarray = None):
     """
     Perform addition / subtraction to a given working image and return the
     result.
 
     Adjustment is a tuple representing (r, g, b)
     """
-    red_new = image_data[:, :, 0].copy() + adjustment[0]
-    green_new = image_data[:, :, 1].copy() + adjustment[1]
-    blue_new = image_data[:, :, 2].copy() + adjustment[2]
-    return np.stack([red_new, green_new, blue_new], axis=2)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    working_adj = np.asarray(adjustment, dtype=out.dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        np.add(image_data[y:y + step], working_adj, out=out[y:y + step])
+    return out
 
 
-def apply_gain(image_data, adjustment: tuple[float, float, float]):
+def apply_gain(image_data, adjustment: tuple[float, float, float],
+               out: np.ndarray = None):
     """
     Perform multiplication on a given working image and return the
     result.
 
     Adjustment is a tuple representing (r, g, b)
     """
-    red_new = image_data[:, :, 0].copy() * adjustment[0]
-    green_new = image_data[:, :, 1].copy() * adjustment[1]
-    blue_new = image_data[:, :, 2].copy() * adjustment[2]
-    return np.stack([red_new, green_new, blue_new], axis=2)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    working_adj = np.asarray(adjustment, dtype=out.dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        np.multiply(image_data[y:y + step], working_adj, out=out[y:y + step])
+    return out
 
 
-def apply_division(image_data, adjustment: tuple[float, float, float]):
+def apply_division(image_data, adjustment: tuple[float, float, float],
+                   out: np.ndarray = None):
     """
     Perform division on a given working image and return the result.
 
     Adjustment is a tuple representing (r, g, b)
     """
-    red_new = image_data[:, :, 0].copy() / adjustment[0]
-    green_new = image_data[:, :, 1].copy() / adjustment[1]
-    blue_new = image_data[:, :, 2].copy() / adjustment[2]
-    return np.stack([red_new, green_new, blue_new], axis=2)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    working_adj = np.asarray(adjustment, dtype=out.dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        np.divide(image_data[y:y + step], working_adj, out=out[y:y + step])
+    return out
 
 
-def apply_power(image_data, adjustment: tuple[float, float, float]):
+def apply_power(image_data, adjustment: tuple[float, float, float],
+                out: np.ndarray = None):
     """
     Raise image channels to a given exponent and return the result.
 
     Adjustment is a tuple representing (r, g, b)
     """
-    red_new = np.pow(image_data[:, :, 0].copy(), adjustment[0])
-    green_new = np.pow(image_data[:, :, 1].copy(), adjustment[1])
-    blue_new = np.pow(image_data[:, :, 2].copy(), adjustment[2])
-    return np.stack([red_new, green_new, blue_new], axis=2)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    working_adj = np.asarray(adjustment, dtype=out.dtype)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        np.pow(image_data[y:y + step], working_adj, out=out[y:y + step])
+    return out
 
 
-def divide_by_image(a_data: np.ndarray, b_data: np.ndarray):
+def divide_by_image(a_data: np.ndarray, b_data: np.ndarray,
+                    out: np.ndarray = None):
     """
     Divide one array of image data by another.
     Used for flat-field correction.
     """
-    result = np.zeros_like(a_data, dtype=float)
+    result = np.zeros(a_data.shape, dtype=float_dtype(a_data)) if out is None else out
+    nz = b_data != 0
     np.divide(a_data, b_data,
               out=result,
-              where=(b_data != 0))
+              where=nz)
+    # if rewriting in-place, division not performed where values of b == 0
+    # so, manually set these values to 0
+    # ~ == bitwise NOT
+    if out is not None and not nz.all():
+        result[~nz] = 0.0
     return result
 
 
@@ -290,29 +338,61 @@ def estimate_inversion_ratios(low_density: tuple[float, float, float],
     return red_ratio, blue_ratio
 
 
-def invert_to_density(image_data):
+def invert_to_density(image_data, out: np.ndarray = None):
     """
     Invert a given film negative into a logarithmic density space where it can
     be further corrected before having its densities mapped back to linear
     luminance.
     """
-    # we calculate density from "transmittance" using -log10(x)
-    # see https://abpy.github.io/2023/08/20/color-neg.html
-    # clamp rgb values to avoid divide by zero
-    return np.log10(1 / np.clip(image_data, a_min=1e-3, a_max=1.0))
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    one = out.dtype.type(1.0)
+    low = out.dtype.type(1e-3)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        # we calculate density from "transmittance" using -log10(x)
+        # see https://abpy.github.io/2023/08/20/color-neg.html
+        # clamp rgb values to avoid divide by zero
+        # sl = slice because 'slice' is (annoyingly) a reserved keyword
+        sl = out[y:y + step]
+        np.clip(image_data[y:y + step], a_min=low, a_max=one, out=sl)
+        np.divide(one, sl, out=sl)
+        np.log10(sl, out=sl)
+    return out
 
 
-def to_density(image_data):
+def to_density(image_data, out: np.ndarray = None):
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    one = out.dtype.type(1.0)
+    low = out.dtype.type(1e-3)
     # we bring negative values into positive space without inversion by
-    # subtracting theoretical Dmax (log10(1e-3) == 3.0)
-    return 3.0 - np.log10(1 / np.clip(image_data, a_min=1e-3, a_max=1.0))
+    # subtracting the theoretical Dmax (since log10(1e-3) == 3.0)
+    dmax = out.dtype.type(3.0)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        sl = out[y:y + step]
+        np.clip(image_data[y:y + step], a_min=low, a_max=one, out=sl)
+        np.divide(one, sl, out=sl)
+        np.log10(sl, out=sl)
+        np.subtract(dmax, sl, out=sl)
+    return out
 
 
-def density_to_luminance(image_data, scale=0.01):
+def density_to_luminance(image_data, scale=0.01, out: np.ndarray = None):
     """
     Map an image from "density space" into its final luminance values.
     """
-    return np.power(10, image_data) * scale
+    if out is None:
+        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+    ten = out.dtype.type(10.0)
+    sc = out.dtype.type(scale)
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        sl = out[y:y + step]
+        np.power(ten, sl, out=sl)
+        sl *= sc
+    return out
 
 
 def convert_to_grayscale(image_data, colourspace_weights):
@@ -398,15 +478,16 @@ def white_balance(image_data, region=None, colourspace_weights=None,
         max_rgb_values = find_brightest_luminance_spot(analysis_region,
                                                        colourspace_weights)
     # determine reference exponents for balance
-    factor = max_rgb_values[1]
+    # cast to plain float to preserve float32
+    factor = float(max_rgb_values[1])
     if mode == 'add':
-        rc = factor - max_rgb_values[0]
-        gc = 0
-        bc = factor - max_rgb_values[2]
+        rc = factor - float(max_rgb_values[0])
+        gc = 0.0
+        bc = factor - float(max_rgb_values[2])
     else:
-        rc = factor / max_rgb_values[0]
+        rc = factor / float(max_rgb_values[0])
         gc = 1.0
-        bc = factor / max_rgb_values[2]
+        bc = factor / float(max_rgb_values[2])
     print(f"ADJUSTMENT: Balancing ({mode} mode)\n"
           f"            RED:   {rc}\n"
           f"            GREEN: {gc}\n"
@@ -434,22 +515,25 @@ def density_balance(image_data, region=None, exponent=1.0, ref_point_in=None,
         green_in = image_data[ref_point_in[1], ref_point_in[0], 1]
         ref_in = [green_in, green_in, green_in]
     else:
-        ref_in = np.array([pivot, pivot, pivot])
+        # cast to float to preserve float32
+        p = float(pivot)
+        ref_in = np.array([p, p, p])
     # target output value (ref_in -> ref_out)
-    ref_out = np.array([out_brightness, out_brightness, out_brightness])
+    ob = float(out_brightness)
+    ref_out = np.array([ob, ob, ob])
     # use ratios to determine channel exponents
-    rexp = red_ratio * exponent
-    gexp = exponent
-    bexp = blue_ratio * exponent
+    rexp = float(red_ratio * exponent)
+    gexp = float(exponent)
+    bexp = float(blue_ratio * exponent)
     print(f"ADJUSTMENT: Density scale:\n"
           f"            RED:   {rexp}\n"
           f"            GREEN: {gexp}\n"
           f"            BLUE:  {bexp}",
           file=sys.stderr)
     # determine per-channel offset factor
-    radd = ref_out[0] - (ref_in[0] * rexp)
-    gadd = ref_out[1] - (ref_in[1] * gexp)
-    badd = ref_out[2] - (ref_in[2] * bexp)
+    radd = float(ref_out[0] - (ref_in[0] * rexp))
+    gadd = float(ref_out[1] - (ref_in[1] * gexp))
+    badd = float(ref_out[2] - (ref_in[2] * bexp))
     print(f"ADJUSTMENT: Density shift:\n"
           f"            RED:   {radd}\n"
           f"            GREEN: {gadd}\n"

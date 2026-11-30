@@ -345,18 +345,19 @@ class ProcessingPipeline(QObject):
         print(f"Writing {image_to_save} to {output_path}...", file=sys.stderr)
 
         def process_and_save():
-            working_image = load_raw_image(image_to_save).astype(np.float32)
+            working_image = load_raw_image(image_to_save)
             ep = EditParams()
             ep = load_params_from_sidecar(image_to_save)
             # pre-inversion
             # apply ffc
             if ep.ffc_image:
-                loaded_ffc_raw = load_raw_image(ep.ffc_image).astype(np.float32)
-                working_image = apply_ffc(working_image, loaded_ffc_raw)
+                loaded_ffc_raw = load_raw_image(ep.ffc_image)
+                apply_ffc(working_image, loaded_ffc_raw, out=working_image)
             working_image = rotate_image(working_image, ep.rotation)
-            working_image = straighten_image(working_image,
-                                             ep.crop_angle,
-                                             fast_mode=False)
+            straighten_image(working_image,
+                             ep.crop_angle,
+                             fast_mode=False,
+                             inplace=True)
             working_image = crop_image(working_image,
                                        ep.crop_width,
                                        ep.crop_height,
@@ -365,11 +366,11 @@ class ProcessingPipeline(QObject):
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(working_image,
                                               rgb_value=ep.base_color)
-                working_image = apply_gain(working_image,
-                                           wb_adjustment['values'])
+                apply_gain(working_image, wb_adjustment['values'],
+                           out=working_image)
             # inversion & ratio
             if not ep.skip_inversion:
-                working_image = invert_to_density(working_image)
+                invert_to_density(working_image, out=working_image)
                 red_ratio = ep.red_ratio
                 blue_ratio = ep.blue_ratio
                 if ep.bw_mode:
@@ -381,17 +382,18 @@ class ProcessingPipeline(QObject):
                                                blue_ratio=blue_ratio,
                                                pivot=ep.pivot,
                                                out_brightness=ep.pivot)
-                working_image = apply_gain(working_image, scale['values'])
-                working_image = apply_addition(working_image, shift['values'])
+                apply_gain(working_image, scale['values'], out=working_image)
+                apply_addition(working_image, shift['values'],
+                               out=working_image)
             else:
-                working_image = to_density(working_image)
+                to_density(working_image, out=working_image)
             # grade
             if not ep.bw_mode:
                 gain_tuple = (ep.red_gain, ep.green_gain, ep.blue_gain)
-                working_image = apply_gain(working_image, gain_tuple)
+                apply_gain(working_image, gain_tuple, out=working_image)
                 add_tuple = (ep.wb_red, ep.wb_green, ep.wb_blue)
-                working_image = apply_addition(working_image, add_tuple)
-            working_image = density_to_luminance(working_image)
+                apply_addition(working_image, add_tuple, out=working_image)
+            density_to_luminance(working_image, out=working_image)
             if ep.bw_mode:
                 working_image = convert_to_grayscale_from_g(working_image)
             # apply black point compensation
@@ -412,7 +414,7 @@ class ProcessingPipeline(QObject):
                 exposure_tuple = (exposure_gain,
                                   exposure_gain,
                                   exposure_gain)
-                working_image = apply_gain(working_image, exposure_tuple)
+                apply_gain(working_image, exposure_tuple, out=working_image)
             else:
                 working_image *= exposure_gain
             if ep.tonemap:
@@ -466,7 +468,7 @@ class ProcessingPipeline(QObject):
             # the function to be executed within a separate thread
             def init_func():
                 raw = load_raw_image(image_path,
-                                     fast_mode=True).astype(np.float32)
+                                     fast_mode=True)
                 self.currently_loaded_filename = image_path
                 if image_path not in PHOTO_INDEX:
                     PHOTO_INDEX[image_path] = {}
@@ -532,7 +534,7 @@ class ProcessingPipeline(QObject):
             def init_func():
                 self.messageRaised.emit(f"Loading FFC image from {image_path}...")
                 image_data = load_raw_image(image_path,
-                                            fast_mode=True).astype(np.float32)
+                                            fast_mode=True)
                 self.ffc_image = image_data
                 self.ffc_image_small = ndimage.zoom(image_data,
                                                     (self.preview_scale,

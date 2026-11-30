@@ -1,5 +1,6 @@
 import os
 import sys
+import numpy as np
 from pathlib import Path
 
 
@@ -47,3 +48,14 @@ def determine_m43(filepath, raw):
                 or raw.sizes.raw_height > raw.sizes.height
                 or raw.sizes.left_margin > 0
                 or raw.sizes.top_margin > 0)
+
+
+def float_dtype(image_data: np.ndarray) -> np.dtype:
+    """
+    Helper function to avoid accidentally promoting float32 arrays to float64.
+    By default, dtype=float seems to use float64 arrays in Numpy, leading to
+    intense memory pressure!
+    """
+    if image_data.dtype == np.float64:
+        return np.dtype(np.float64)
+    return np.dtype(np.float32)
