@@ -43,8 +43,73 @@ from colour_management import (aces_tonemap, linear_to_ACEScct,
                                acescct_to_linear, linear_to_sRGB,
                                convert_to_g22, apply_lut)
 from sidecars import update_sidecar, load_params_from_sidecar
-from global_vars import PHOTO_INDEX
+from global_vars import (PHOTO_INDEX,
+                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
+                         MIN_PREVIEW_SIZE)
 from helpers import get_resource_path
+
+
+def compute_crop_rect(src_shape: tuple[int, ...],
+                      rotation, crop_width, crop_height,
+                      crop_offset_x, crop_offset_y):
+    """
+    Compute a crop rectangle based purely on the shape of the input image,
+    i.e. determine coords of a "cropped image" without actually cropping it
+    to save processing time.
+    """
+    src_h, src_w = src_shape[:2]
+    rot_k = int(rotation) % 4
+    rot_h, rot_w = (src_h, src_w) if (rot_k % 2 == 0) else (src_w, src_h)
+    if crop_width >= 1.0 and crop_height >= 1.0:
+        return 0, 0, rot_w, rot_h, rot_w, rot_h
+    target_w = max(1, min(rot_w, int(round(rot_w * crop_width))))
+    target_h = max(1, min(rot_h, int(round(rot_h * crop_height))))
+    center_x = (rot_w * 0.5) + (crop_offset_x * rot_w)
+    center_y = (rot_h * 0.5) + (crop_offset_y * rot_h)
+    start_x = max(0, min(int(round(center_x - target_w * 0.5)), rot_w - target_w))
+    start_y = max(0, min(int(round(center_y - target_h * 0.5)), rot_h - target_h))
+    return start_x, start_y, target_w, target_h, rot_w, rot_h
+
+
+def resolve_preview_target(crop_w: int, crop_h: int,
+                           vis_rect: tuple[float, float, float, float] | None,
+                           view_scale: float | None):
+    if vis_rect is None or view_scale is None or view_scale <= 0.0:
+        # if these vars are none, we are probably running headless
+        # fallback to defaults and render into a mini-viewport
+        fit_scale = min(DEFAULT_VIEWPORT_W / max(1, crop_w),
+                        DEFAULT_VIEWPORT_H / max(1, crop_h))
+        eff_scale = min(1.0, max(1e-4, fit_scale))
+        ix0, iy0, ix1, iy1 = 0, 0, crop_w, crop_h
+    else:
+        # find the intersection of crop + visible QGraphicsView scene
+        vx, vy, vw, vh = vis_rect
+        x0 = max(0.0, min(float(crop_w), float(vx)))
+        y0 = max(0.0, min(float(crop_h), float(vy)))
+        x1 = max(x0, min(float(crop_w), float(vx + vw)))
+        y1 = max(y0, min(float(crop_h), float(vy + vh)))
+        if (x1 - x0) < 1.0 or (y1 - y0) < 1.0:
+            ix0, iy0, ix1, iy1 = 0, 0, crop_w, crop_h
+        else:
+            # snap (floor / ceil) to avoid clipping edge pixels
+            ix0 = max(0, int(math.floor(x0)))
+            iy0 = max(0, int(math.floor(y0)))
+            ix1 = min(crop_w, max(ix0 + 1, int(math.ceil(x1))))
+            iy1 = min(crop_h, max(iy0 + 1, int(math.ceil(y1))))
+        eff_scale = min(1.0, max(1e-4, float(view_scale)))
+    rw = max(1, ix1 - ix0)
+    rh = max(1, iy1 - iy0)
+    if eff_scale >= 1.0:
+        # zoomed in past 100%, render pixels 1:1 or larger
+        out_w, out_h = rw, rh
+    else:
+        # zoomed out, shrink buffer
+        min_scale = min(1.0, MIN_PREVIEW_SIZE / max(1, max(rw, rh)))
+        eff_scale = max(eff_scale, min_scale)
+        out_w = max(1, int(round(rw * eff_scale)))
+        out_h = max(1, int(round(rh * eff_scale)))
+    roi = (float(ix0), float(iy0), float(rw), float(rh))
+    return roi, out_w, out_h
 
 
 # we must subclass QObject to leverage signals
@@ -73,6 +138,7 @@ class ProcessingPipeline(QObject):
         self.source_image = None
         self.source_image_small = None
         self.final_preview = None
+        self.preview_frame = None
         self.max_preview_size = max_preview_size
         self.preview_scale = 1.0
         # track a median copy for each stage of the pipeline
@@ -278,8 +344,6 @@ class ProcessingPipeline(QObject):
             # apply black point compensation
             self.grade_inter = np.clip(self.grade_inter - ep.bpc,
                                        a_min=1e-3, a_max=None) / (1 - ep.bpc)
-            # restoration_gamma = math.log(ep.bpc + 0.01) / math.log(((ep.bpc + 0.01) - ep.bpc) / (1 - ep.bpc))
-            # self.grade_inter = np.power(self.grade_inter, restoration_gamma)
 
         def proceed():
             self.tonemap_process(preview)
@@ -311,7 +375,7 @@ class ProcessingPipeline(QObject):
                                   exposure_gain)
                 self.final_preview = apply_gain(self.final_preview, exposure_tuple)
             else:
-                self.final_preview = self.final_preview * exposure_gain
+                self.final_preview = apply_gain(self.final_preview, exposure_gain)
             if ep.tonemap:
                 self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -400,8 +464,6 @@ class ProcessingPipeline(QObject):
             # apply black point compensation
             working_image = np.clip(working_image - ep.bpc,
                                     a_min=1e-3, a_max=None) / (1 - ep.bpc)
-            # restoration_gamma = math.log(0.1) / math.log((0.1 - ep.bpc) / (1 - ep.bpc))
-            # working_image = np.power(working_image, restoration_gamma)
             # tonemap
             # ASC CDL
             linear_to_ACEScct(working_image, out=working_image)

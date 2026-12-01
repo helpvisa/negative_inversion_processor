@@ -390,14 +390,21 @@ def to_density(image_data, out: np.ndarray = None):
 def density_to_luminance(image_data, scale=0.01, out: np.ndarray = None):
     """
     Map an image from "density space" into its final luminance values.
+
+    This can cause clipping / overflow in a float32 pipeline, so we have to
+    perform a bit of persnickety clipping. We assume a max optical density of
+    38.0 is, in most cases, 'reasonable'... :)
     """
+    working_dtype = float_dtype(image_data)
     if out is None:
-        out = np.empty(image_data.shape, dtype=float_dtype(image_data))
+        out = np.copy(image_data, order='K')
     ten = out.dtype.type(10.0)
     sc = out.dtype.type(scale)
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         sl = out[y:y + step]
+        if working_dtype == np.float32:
+            np.clip(sl, None, 38.0, out=sl)
         np.power(ten, sl, out=sl)
         sl *= sc
     return out

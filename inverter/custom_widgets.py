@@ -35,6 +35,7 @@ class ImageView(QGraphicsView):
     "pick_mode".
     """
     pointPicked = Signal(float, float)
+    viewportChanged = Signal()
 
     def __init__(self, parent=None):
         super().__init__(parent)

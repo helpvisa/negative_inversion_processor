@@ -34,6 +34,10 @@ RAW_EXTENSIONS = [
     "ori"
 ]
 
+DEFAULT_VIEWPORT_W = 1200
+DEFAULT_VIEWPORT_H = 800
+MIN_PREVIEW_SIZE = 32
+
 # index of photos that have been loaded
 # layout for each entry is:
 #   - file_name (index)

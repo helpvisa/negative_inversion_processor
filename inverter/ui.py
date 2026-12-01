@@ -20,7 +20,7 @@ import psutil
 import numpy as np
 from pathlib import Path
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtGui import QImage, QPixmap, QPalette, QColor
+from PySide6.QtGui import QImage, QPixmap, QPalette, QColor, QTransform
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget,
                                QVBoxLayout, QHBoxLayout,
                                QLabel, QPushButton, QFileDialog, QDialog,
@@ -34,7 +34,8 @@ from pipeline import ProcessingPipeline
 from processing import estimate_inversion_ratios
 from sidecars import load_params_from_sidecar, update_sidecar
 from global_vars import (GLOBAL_FLAGS, PHOTO_INDEX, SAVE_FORMATS,
-                         RAW_EXTENSIONS)
+                         RAW_EXTENSIONS,
+                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H)
 from helpers import get_resource_path
 
 
@@ -55,7 +56,8 @@ class PrimaryImageView(QWidget):
 
         # configure QGraphicsScene and ImageView
         self.layout = QHBoxLayout()
-        self.scene = QGraphicsScene(0, 0, 1200, 800)
+        self.scene = QGraphicsScene(0, 0,
+                                    DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H)
         self.view = ImageView(self.scene)
         # configure preview image itself
         self.preview_pixmap = self.scene.addPixmap(QPixmap(1200, 800))
@@ -64,12 +66,33 @@ class PrimaryImageView(QWidget):
         self.layout.addWidget(self.view)
         self.setLayout(self.layout)
 
+    def apply_pixmap_frame(self, preview_image: np.ndarray,
+                           roi: tuple[float, float, float, float],
+                           center: bool):
+        # preview image is assumed to be uint8
+        h, w = preview_image.shape[:2]
+        q_image = QImage(preview_image, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+        roi_x0, roi_y0, roi_w, roi_h = roi
+        self.preview_pixmap.setPixmap(QPixmap.fromImage(q_image))
+        self.preview_pixmap.setPos(roi_x0, roi_y0)
+        sx = roi_w / max(1, q_image.width())
+        sy = roi_h / max(1, q_image.height())
+        self.preview_pixmap.setTransform(QTransform.fromScale(sx, sy))
+        if center:
+            self.view.centerOn(self.scene.sceneRect().center())
+
     @Slot()
     def update_image(self, center=False):
         """
         Modify numpy pixel data array and update the GUI to display the new
         image
         """
+        frame = PIPELINE.preview_frame
+        if frame is not None:
+            preview_image, roi = frame
+            self.apply_pixmap_frame(preview_image, roi, center)
+            return
+
         def process():
             preview_image = PIPELINE.final_preview.copy()
             if preview_image.ndim < 3:
@@ -87,6 +110,7 @@ class PrimaryImageView(QWidget):
                              display_image.shape[0],
                              3 * display_image.shape[1],
                              QImage.Format.Format_RGB888)
+            del display_image
             return q_image
 
         def finish(q_image):
@@ -359,15 +383,6 @@ class EditingDisplay(QWidget):
         self.load_button = QPushButton("Load Image")
         self.load_folder_button = QPushButton("Load Roll (Folder)")
         self.paste_parameters_to_roll_button = QPushButton("Paste Current Parameters to Entire Roll")
-        self.preview_quality_label = QLabel("Preview Quality")
-        self.preview_quality_combobox = QComboBox()
-        self.preview_quality_combobox.addItem("Low",
-                                              userData=640)
-        self.preview_quality_combobox.addItem("Medium (Default)",
-                                              userData=1280)
-        self.preview_quality_combobox.addItem("High",
-                                              userData=1920)
-        self.preview_quality_combobox.setCurrentIndex(1)
         self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_picker = QComboBox()
         self.profile_picker.addItem("sRGB Gamma 2.2",
@@ -405,12 +420,9 @@ class EditingDisplay(QWidget):
         # setup file management layout
         self.management_sidebar = QWidget()
         self.management_layout = QVBoxLayout()
-        self.preview_quality_layout = QHBoxLayout()
         self.load_layout = QHBoxLayout()
         self.export_layout = QVBoxLayout()
         self.format_layout = QHBoxLayout()
-        self.preview_quality_layout.addWidget(self.preview_quality_label)
-        self.preview_quality_layout.addWidget(self.preview_quality_combobox)
         self.load_layout.addWidget(self.load_button)
         self.load_layout.addWidget(self.load_folder_button)
         self.format_layout.addWidget(self.profile_picker)
@@ -419,7 +431,6 @@ class EditingDisplay(QWidget):
         self.export_layout.addLayout(self.format_layout)
         self.export_layout.addWidget(self.save_button)
         self.export_layout.addWidget(self.batch_export_button)
-        self.management_layout.addLayout(self.preview_quality_layout)
         self.management_layout.addLayout(self.load_layout)
         self.management_layout.addWidget(self.paste_parameters_to_roll_button)
         self.management_layout.addWidget(self.file_list)
@@ -447,7 +458,6 @@ class EditingDisplay(QWidget):
         self.save_button.clicked.connect(self.open_save_dialog)
         self.batch_export_button.clicked.connect(self.open_batch_export_dialog)
         self.file_list.itemDoubleClicked.connect(self.handle_list_view_doubleclick)
-        self.preview_quality_combobox.currentIndexChanged.connect(self.handle_preview_size_change)
         PIPELINE.rawLoaded.connect(self.update_current_filename_display)
         PIPELINE.messageRaised.connect(self.push_message)
         PIPELINE.editParamsUpdated.connect(self.set_edit_params_from_pipeline)
@@ -664,11 +674,6 @@ class EditingDisplay(QWidget):
     def handle_list_view_doubleclick(self, list_widget: QListWidget):
         raw_text = list_widget.text()
         self.trigger_raw_load(raw_text)
-
-    def handle_preview_size_change(self, new_index):
-        new_size = self.preview_quality_combobox.itemData(new_index)
-        print(f"New preview size: {new_size}", file=sys.stderr)
-        PIPELINE.set_max_preview_size(int(new_size))
 
     def open_ffc_selection_dialog(self):
         filter_string = "Camera RAW ("
