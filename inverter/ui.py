@@ -35,7 +35,8 @@ from processing import estimate_inversion_ratios
 from sidecars import load_params_from_sidecar, update_sidecar
 from global_vars import (GLOBAL_FLAGS, PHOTO_INDEX, SAVE_FORMATS,
                          RAW_EXTENSIONS,
-                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H)
+                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
+                         MAX_PREVIEW_SIZE)
 from helpers import get_resource_path
 
 
@@ -52,6 +53,9 @@ class PrimaryImageView(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(300, 200)
+        self.fit_on_next_frame = True
+
+        PIPELINE.rawLoaded.connect(self.on_raw_loaded)
         PIPELINE.previewUpdated.connect(self.update_image)
 
         # configure QGraphicsScene and ImageView
@@ -59,6 +63,7 @@ class PrimaryImageView(QWidget):
         self.scene = QGraphicsScene(0, 0,
                                     DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H)
         self.view = ImageView(self.scene)
+        self.view.viewportChanged.connect(self.sync_viewport_to_pipeline)
         # configure preview image itself
         self.preview_pixmap = self.scene.addPixmap(QPixmap(1200, 800))
         self.preview_pixmap.setTransformationMode(Qt.TransformationMode.SmoothTransformation)
@@ -66,9 +71,32 @@ class PrimaryImageView(QWidget):
         self.layout.addWidget(self.view)
         self.setLayout(self.layout)
 
+    @Slot()
+    def on_raw_loaded(self, *_):
+        self.fit_on_next_frame = True
+        # self.view.fit_scene()
+
+    @Slot()
+    def sync_viewport_to_pipeline(self):
+        vp = self.view.viewport().rect()
+        if vp.width() <= 1 or vp.height() <= 1:
+            return
+        scene_rect = self.view.mapToScene(vp).boundingRect()
+        vis_rect = (scene_rect.x(), scene_rect.y(),
+                    scene_rect.width(), scene_rect.height())
+        # ensure HIDPI displays render 1:1 pixels
+        view_scale = self.view.transform().m11() * self.view.devicePixelRatioF()
+        PIPELINE.update_viewport(vis_rect, view_scale, render=True)
+
     def apply_pixmap_frame(self, preview_image: np.ndarray,
                            roi: tuple[float, float, float, float],
-                           center: bool):
+                           crop_size: tuple[int, int], center: bool):
+        crop_w, crop_h = crop_size
+        current_rect = self.scene.sceneRect()
+        size_changed = (int(current_rect.width()) != crop_w or
+                        int(current_rect.height()) != crop_h)
+        if size_changed:
+            self.scene.setSceneRect(0, 0, crop_w, crop_h)
         # preview image is assumed to be uint8
         h, w = preview_image.shape[:2]
         q_image = QImage(preview_image, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
@@ -78,6 +106,10 @@ class PrimaryImageView(QWidget):
         sx = roi_w / max(1, q_image.width())
         sy = roi_h / max(1, q_image.height())
         self.preview_pixmap.setTransform(QTransform.fromScale(sx, sy))
+
+        if self.fit_on_next_frame or (size_changed and self.view._auto_fit):
+            self.fit_on_next_frame = False
+            self.view.fit_scene()
         if center:
             self.view.centerOn(self.scene.sceneRect().center())
 
@@ -88,10 +120,9 @@ class PrimaryImageView(QWidget):
         image
         """
         frame = PIPELINE.preview_frame
-        if frame is not None:
-            preview_image, roi = frame
-            self.apply_pixmap_frame(preview_image, roi, center)
+        if frame is None:
             return
+        roi, crop_size = frame
 
         def process():
             preview_image = PIPELINE.final_preview.copy()
@@ -105,22 +136,11 @@ class PrimaryImageView(QWidget):
                                                  dtype=np.uint8)
             # immediately free memory
             del preview_image
-            q_image = QImage(display_image,
-                             display_image.shape[1],
-                             display_image.shape[0],
-                             3 * display_image.shape[1],
-                             QImage.Format.Format_RGB888)
-            del display_image
-            return q_image
+            return display_image
 
-        def finish(q_image):
-            # convert to QPixmap for display
-            new_pixmap = QPixmap.fromImage(q_image)
-            self.preview_pixmap.setPixmap(new_pixmap)
-            # resize view to match image
-            self.scene.setSceneRect(self.preview_pixmap.boundingRect())
-            if center:
-                self.view.centerOn(self.preview_pixmap)
+        def finish(display_image):
+            self.apply_pixmap_frame(display_image, roi, crop_size, center)
+
         thread = PIPELINE.threadpool.instantiate_thread(process)
         PIPELINE.threadpool.active_threads[thread.thread_id] = thread
         thread.signals.result.connect(finish)
@@ -225,7 +245,7 @@ class ToolPanel(QWidget):
                                                "#ccccff")
         self.contrast_slider = LabeledSlider("Development Time",
                                              0.0, 5.0, 1.0, 300)
-        self.estimate_ratios_button = QPushButton("Estimate Ratios (Crop-Dependent)")
+        self.estimate_ratios_button = QPushButton("Estimate Ratios (Zoom Dependent)")
         inversion_layout.addLayout(checkbox_layout)
         # inversion_layout.addWidget(self.pivot_picker)
         inversion_layout.addWidget(self.pivot_slider)
@@ -383,6 +403,22 @@ class EditingDisplay(QWidget):
         self.load_button = QPushButton("Load Image")
         self.load_folder_button = QPushButton("Load Roll (Folder)")
         self.paste_parameters_to_roll_button = QPushButton("Paste Current Parameters to Entire Roll")
+        self.preview_quality_label = QLabel("Preview Quality")
+        self.preview_quality_combobox = QComboBox()
+        self.preview_quality_combobox.addItem("Low",
+                                              userData=320)
+        self.preview_quality_combobox.addItem("Medium (Default)",
+                                              userData=640)
+        self.preview_quality_combobox.addItem("High",
+                                              userData=720)
+        self.preview_quality_combobox.addItem("Very High",
+                                              userData=1920)
+        self.preview_quality_combobox.addItem("Super High",
+                                              userData=2560)
+        self.preview_quality_combobox.addItem("Stupid High",
+                                              userData=4160)
+        self.preview_quality_combobox.setCurrentIndex(1)
+        self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_picker = QComboBox()
         self.profile_picker.addItem("sRGB Gamma 2.2",
@@ -420,9 +456,12 @@ class EditingDisplay(QWidget):
         # setup file management layout
         self.management_sidebar = QWidget()
         self.management_layout = QVBoxLayout()
+        self.preview_quality_layout = QHBoxLayout()
         self.load_layout = QHBoxLayout()
         self.export_layout = QVBoxLayout()
         self.format_layout = QHBoxLayout()
+        self.preview_quality_layout.addWidget(self.preview_quality_label)
+        self.preview_quality_layout.addWidget(self.preview_quality_combobox)
         self.load_layout.addWidget(self.load_button)
         self.load_layout.addWidget(self.load_folder_button)
         self.format_layout.addWidget(self.profile_picker)
@@ -431,6 +470,7 @@ class EditingDisplay(QWidget):
         self.export_layout.addLayout(self.format_layout)
         self.export_layout.addWidget(self.save_button)
         self.export_layout.addWidget(self.batch_export_button)
+        self.management_layout.addLayout(self.preview_quality_layout)
         self.management_layout.addLayout(self.load_layout)
         self.management_layout.addWidget(self.paste_parameters_to_roll_button)
         self.management_layout.addWidget(self.file_list)
@@ -458,6 +498,7 @@ class EditingDisplay(QWidget):
         self.save_button.clicked.connect(self.open_save_dialog)
         self.batch_export_button.clicked.connect(self.open_batch_export_dialog)
         self.file_list.itemDoubleClicked.connect(self.handle_list_view_doubleclick)
+        self.preview_quality_combobox.currentIndexChanged.connect(self.handle_preview_size_change)
         PIPELINE.rawLoaded.connect(self.update_current_filename_display)
         PIPELINE.messageRaised.connect(self.push_message)
         PIPELINE.editParamsUpdated.connect(self.set_edit_params_from_pipeline)
@@ -674,6 +715,11 @@ class EditingDisplay(QWidget):
     def handle_list_view_doubleclick(self, list_widget: QListWidget):
         raw_text = list_widget.text()
         self.trigger_raw_load(raw_text)
+
+    def handle_preview_size_change(self, new_index):
+        new_size = self.preview_quality_combobox.itemData(new_index)
+        print(f"New preview size: {new_size}", file=sys.stderr)
+        PIPELINE.set_max_preview_size(int(new_size))
 
     def open_ffc_selection_dialog(self):
         filter_string = "Camera RAW ("

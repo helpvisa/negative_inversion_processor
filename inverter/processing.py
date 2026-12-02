@@ -299,11 +299,12 @@ def divide_by_image(a_data: np.ndarray, b_data: np.ndarray,
 
 def apply_ffc(image_data: np.ndarray, ffc_data: np.ndarray,
               strength: float = 1.0, makeup_gain: bool = True,
+              median: float | None = None,
               out: np.ndarray = None) -> np.ndarray:
     if out is None:
         out = np.empty(image_data.shape, dtype=float_dtype(image_data))
     print("Applying flat-field correction!", file=sys.stderr)
-    scalar = image_data.dtype.type(np.median(ffc_data))
+    scalar = image_data.dtype.type(np.median(ffc_data)) if not median else median
     working_strength = image_data.dtype.type(strength)
     corrected_image = divide_by_image(image_data, ffc_data, out=out)
     corrected_image = np.multiply(corrected_image, working_strength, out=out)
@@ -502,9 +503,9 @@ def white_balance(image_data, region=None, colourspace_weights=None,
         gc = 0.0
         bc = factor - float(max_rgb_values[2])
     else:
-        rc = factor / float(max_rgb_values[0])
+        rc = factor / float(max(max_rgb_values[0], 1e-4))
         gc = 1.0
-        bc = factor / float(max_rgb_values[2])
+        bc = factor / float(max(max_rgb_values[2], 1e-4))
     print(f"ADJUSTMENT: Balancing ({mode} mode)\n"
           f"            RED:   {rc}\n"
           f"            GREEN: {gc}\n"

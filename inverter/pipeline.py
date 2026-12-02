@@ -26,10 +26,12 @@
 import sys
 import math
 import numpy as np
+import time
 from scipy import ndimage
 from PySide6.QtCore import QObject, Signal, Slot
 from deepdiff import DeepDiff
 from threads import WorkerThreadPool
+from PIL import Image
 from edit_params import EditParams, Stage
 from processing import (load_raw_image, save_image, rotate_image,
                         straighten_image, crop_image,
@@ -45,8 +47,8 @@ from colour_management import (aces_tonemap, linear_to_ACEScct,
 from sidecars import update_sidecar, load_params_from_sidecar
 from global_vars import (PHOTO_INDEX,
                          DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
-                         MIN_PREVIEW_SIZE)
-from helpers import get_resource_path
+                         MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE)
+from helpers import get_resource_path, build_mips
 
 
 def compute_crop_rect(src_shape: tuple[int, ...],
@@ -73,12 +75,13 @@ def compute_crop_rect(src_shape: tuple[int, ...],
 
 def resolve_preview_target(crop_w: int, crop_h: int,
                            vis_rect: tuple[float, float, float, float] | None,
-                           view_scale: float | None):
+                           view_scale: float | None,
+                           max_size: int = MAX_PREVIEW_SIZE):
     if vis_rect is None or view_scale is None or view_scale <= 0.0:
-        # if these vars are none, we are probably running headless
+        # if these vars are none, we are probably running headless or unsynced
         # fallback to defaults and render into a mini-viewport
-        fit_scale = min(DEFAULT_VIEWPORT_W / max(1, crop_w),
-                        DEFAULT_VIEWPORT_H / max(1, crop_h))
+        fit_scale = min(max_size / max(1, crop_w),
+                        max_size / max(1, crop_h))
         eff_scale = min(1.0, max(1e-4, fit_scale))
         ix0, iy0, ix1, iy1 = 0, 0, crop_w, crop_h
     else:
@@ -108,8 +111,82 @@ def resolve_preview_target(crop_w: int, crop_h: int,
         eff_scale = max(eff_scale, min_scale)
         out_w = max(1, int(round(rw * eff_scale)))
         out_h = max(1, int(round(rh * eff_scale)))
+    # clamp output buffer to our "max_size" output buffer
+    if out_w > max_size or out_h > max_size:
+        clamp_scale = min(max_size / out_w, max_size / out_h)
+        out_w = max(1, int(round(out_w * clamp_scale)))
+        out_h = max(1, int(round(out_h * clamp_scale)))
     roi = (float(ix0), float(iy0), float(rw), float(rh))
     return roi, out_w, out_h
+
+
+def extract_preview_roi(mips: list[np.ndarray],
+                        rotation: int, crop_angle: float,
+                        crop_x: int, crop_y: int,
+                        full_rot_w: int, full_rot_h: int,
+                        roi: tuple[float, float, float, float],
+                        out_w: int, out_h: int) -> np.ndarray:
+    """
+    Extract and resample only the visible 'region-of-interest'.
+    Handles 90-deg rotation, straightening, offset.
+    """
+    ix0, iy0, rw, rh = roi
+    # determine mip level
+    downsample = min(rw / max(1, out_w), rh / max(1, out_h))
+    lvl = 0
+    while lvl + 1 < len(mips) and (1 << (lvl + 1)) <= downsample:
+        lvl += 1
+
+    rot = rotate_image(mips[lvl], rotation)
+    rot_h, rot_w = rot.shape[:2]
+
+    # avoid math when zoom >= 100% and there's no straightening applied
+    if crop_angle == 0.0 and lvl == 0 and int(rw) == out_w and int(rh) == out_h:
+        x0, y0 = crop_x + int(ix0), crop_y + int(iy0)
+        return np.ascontiguousarray(rot[y0:y0 + out_h, x0:x0 + out_w])
+
+    # otherwise we have to do... math! :/
+    scale_x = rot_w / max(1, full_rot_w)
+    scale_y = rot_h / max(1, full_rot_h)
+    # determine angle equivalent to PIL
+    # this logic should maybe replace PIL straightening outright
+    pil_angle = (-crop_angle) % 360.0
+    rad = -math.radians(pil_angle)
+    cos_a, sin_a = math.cos(rad), math.sin(rad)
+    cx, cy = rot_w * 0.5, rot_h * 0.5
+
+    sx = (rw * scale_x) / out_w
+    sy = (rh * scale_y) / out_h
+    ox = (crop_x + ix0) * scale_x + 0.5 * sx - 0.5
+    oy = (crop_y + iy0) * scale_y + 0.5 * sy - 0.5
+
+    a, b = cos_a * sx, sin_a * sy
+    # c_off... bless you!
+    c_off = cos_a * (ox - cx) + sin_a * (oy - cy) + cx
+    d, e = -sin_a * sx, cos_a * sy
+    # f_off... no, you!
+    f_off = -sin_a * (ox - cx) + cos_a * (oy - cy) + cy
+
+    corners = ((0,0), (out_w, 0), (out_w, out_h), (0, out_h))
+    xs = [a*u + b*v + c_off for u,v in corners]
+    ys = [d*u + e*v + f_off for u,v in corners]
+    bx0 = max(0, int(math.floor(min(xs))) - 2)
+    by0 = max(0, int(math.floor(min(ys))) - 2)
+    bx1 = min(rot_w, int(math.ceil(max(xs))) + 2)
+    by1 = min(rot_h, int(math.ceil(max(ys))) + 2)
+
+    out = np.zeros((out_h, out_w, 3), dtype=rot.dtype)
+    if bx1 > bx0 and by1 > by0:
+        matrix = (a, b, c_off - bx0, d, e, f_off - by0)
+        for channel in range(3):
+            patch = np.ascontiguousarray(rot[by0:by1, bx0:bx1, channel])
+            image = Image.fromarray(patch).transform((out_w, out_h),
+                                                     Image.Transform.AFFINE,
+                                                     matrix,
+                                                     resample=Image.Resampling.BILINEAR,
+                                                     fillcolor=0.0)
+            out[:, :, channel] = np.asarray(image, dtype=rot.dtype)
+    return out
 
 
 # we must subclass QObject to leverage signals
@@ -135,12 +212,23 @@ class ProcessingPipeline(QObject):
         self.max_percentile = None
         self.ffc_image = None
         self.ffc_image_small = None
+        # median must be calculated once, lest brightness change while panning
+        self.ffc_median: float = 1.0
         self.source_image = None
         self.source_image_small = None
         self.final_preview = None
         self.preview_frame = None
         self.max_preview_size = max_preview_size
         self.preview_scale = 1.0
+        # region-of-interest vars
+        self.source_mips: list[np.ndarray] = []
+        self.ffc_mips: list[np.ndarray] = []
+        self.vis_rect: tuple[float, float, float, float] | None = None
+        self.view_scale: float | None = None
+        self.current_roi: tuple[float, float, float, float] = (0.0, 0.0, 1.0, 1.0)
+        self.current_crop_size: tuple[int, int] = (0, 0)
+        self.render_target = None
+        self.render_generation: int = 0
         # track a median copy for each stage of the pipeline
         self.rotation_inter = []
         self.pre_inv_inter = []
@@ -152,6 +240,43 @@ class ProcessingPipeline(QObject):
         self.processing_preview: bool = False
         self.most_recent_change: EditParams = None
 
+
+    def wait_for_reprocess(self):
+        def current():
+            while self.processing_preview:
+                time.sleep(0.1)
+
+        def proceed():
+            self.pre_inv_process(preview=True)
+
+        thread = self.threadpool.instantiate_thread(current)
+        self.threadpool.active_threads[thread.thread_id] = thread
+        thread.signals.result.connect(proceed)
+        thread.signals.finished.connect(self.threadpool.remove_thread)
+        self.threadpool.start(thread)
+
+
+    def update_viewport(self, vis_rect: tuple[float, float, float, float],
+                        view_scale: float, render: bool = True):
+        self.vis_rect = vis_rect
+        self.view_scale = view_scale
+        if not render or self.source_image is None:
+            return
+        ep = self.edit_params
+        _, _, crop_w, crop_h, _, _ = compute_crop_rect(self.source_image.shape,
+                                                       ep.rotation,
+                                                       ep.crop_width,
+                                                       ep.crop_height,
+                                                       ep.crop_offset_x,
+                                                       ep.crop_offset_y)
+        roi, out_w, out_h = resolve_preview_target(crop_w, crop_h,
+                                                   vis_rect, view_scale,
+                                                   max_size=self.max_preview_size)
+        if (roi, out_w, out_h, crop_w, crop_h) == self.render_target:
+            return
+        self.wait_for_reprocess()
+
+
     # perform a deep comparison of self.edit_params and the new EditParams
     # passed in to determine where in the pipeline the reprocess needs to occur
     def process_image(self, new_edit_params: EditParams | None,
@@ -159,7 +284,6 @@ class ProcessingPipeline(QObject):
         if self.processing_preview:
             if new_edit_params:
                 self.most_recent_change = new_edit_params
-            print("Already processing; rejecting and waiting!", file=sys.stderr)
             return
         if force_refresh and new_edit_params:
             self.edit_params = new_edit_params
@@ -243,27 +367,52 @@ class ProcessingPipeline(QObject):
         def current():
             # pick image size and apply ffc
             if preview:
-                self.rotation_inter = self.source_image_small
+                (crop_x, crop_y, crop_w,
+                 crop_h, rot_w, rot_h) = compute_crop_rect(self.source_image.shape,
+                                                           ep.rotation,
+                                                           ep.crop_width,
+                                                           ep.crop_height,
+                                                           ep.crop_offset_x,
+                                                           ep.crop_offset_y)
+                vis_rect = self.vis_rect if (crop_w, crop_h) == self.current_crop_size else None
+                view_scale = self.view_scale if vis_rect is not None else None
+                roi, out_w, out_h = resolve_preview_target(crop_w, crop_h,
+                                                           vis_rect, view_scale,
+                                                           max_size=self.max_preview_size)
+                self.rotation_inter = extract_preview_roi(self.source_mips,
+                                                          ep.rotation,
+                                                          ep.crop_angle,
+                                                          crop_x, crop_y,
+                                                          rot_w, rot_h,
+                                                          roi, out_w, out_h)
+                if ep.ffc_image and self.ffc_mips:
+                    ffc_buf = extract_preview_roi(self.ffc_mips,
+                                                  ep.rotation, ep.crop_angle,
+                                                  crop_x, crop_y, rot_w, rot_h,
+                                                  roi, out_w, out_h)
+                    apply_ffc(self.rotation_inter, ffc_buf,
+                              strength=self.ffc_median, makeup_gain=False,
+                              out=self.rotation_inter)
+                self.current_roi = roi
+                self.current_crop_size = (crop_w, crop_h)
+                self.preview_frame = (self.current_roi, self.current_crop_size)
+                self.render_target = (roi, out_w, out_h, crop_w, crop_h)
             else:
                 self.rotation_inter = self.source_image
-            if ep.ffc_image:
-                if preview and self.ffc_image_small is not None:
-                    self.rotation_inter = apply_ffc(self.rotation_inter,
-                                                    self.ffc_image_small)
-                elif self.ffc_image is not None:
+                if ep.ffc_image and self.ffc_image is not None:
                     self.rotation_inter = apply_ffc(self.rotation_inter,
                                                     self.ffc_image)
-            # apply rotation
-            self.rotation_inter = rotate_image(self.rotation_inter,
-                                               ep.rotation)
-            self.rotation_inter = straighten_image(self.rotation_inter,
-                                                   ep.crop_angle,
-                                                   fast_mode=preview)
-            self.rotation_inter = crop_image(self.rotation_inter,
-                                             ep.crop_width,
-                                             ep.crop_height,
-                                             ep.crop_offset_x,
-                                             ep.crop_offset_y)
+                # apply rotation
+                self.rotation_inter = rotate_image(self.rotation_inter,
+                                                   ep.rotation)
+                self.rotation_inter = straighten_image(self.rotation_inter,
+                                                       ep.crop_angle,
+                                                       fast_mode=preview)
+                self.rotation_inter = crop_image(self.rotation_inter,
+                                                 ep.crop_width,
+                                                 ep.crop_height,
+                                                 ep.crop_offset_x,
+                                                 ep.crop_offset_y)
             # apply white balance
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(self.rotation_inter,
@@ -578,19 +727,19 @@ class ProcessingPipeline(QObject):
                 # stack one-channel images into three-channel images
                 if raw.ndim < 3:
                     raw = np.stack((raw, raw, raw), axis=-1)
-                # order == filter quality (0 - 5, 0 is fastest)
-                scaled_raw = ndimage.zoom(raw, (self.preview_scale,
-                                                self.preview_scale, 1), order=1)
                 self.rawLoaded.emit(image_path)
-                return raw, scaled_raw, image_path
+                return raw, image_path
 
             # the function to be executed upon thread completion
             def post_func(image_data_tuple):
                 # we know it must exist now, since previous func added it
-                name = image_data_tuple[2]
+                name = image_data_tuple[1]
                 ref = PHOTO_INDEX[name]
                 self.source_image = image_data_tuple[0]
-                self.source_image_small = image_data_tuple[1]
+                self.source_mips = build_mips(self.source_image)
+                self.vis_rect = None
+                self.view_scale = None
+                self.render_target = None
                 if "edit_params" in ref:
                     print(f"Loading edit_params from memory for {name}.",
                           file=sys.stderr)
@@ -628,10 +777,8 @@ class ProcessingPipeline(QObject):
                 image_data = load_raw_image(image_path,
                                             fast_mode=True)
                 self.ffc_image = image_data
-                self.ffc_image_small = ndimage.zoom(image_data,
-                                                    (self.preview_scale,
-                                                     self.preview_scale, 1),
-                                                    order=0)
+                self.ffc_median = float(np.median(self.ffc_image))
+                self.ffc_mips = build_mips(image_data)
                 self.messageRaised.emit("FFC image loaded from disk.")
 
             def error_func(e):
@@ -647,30 +794,23 @@ class ProcessingPipeline(QObject):
     @Slot()
     def pick_color_from_image(self, point_x, point_y,
                               stage: Stage, picker: ColorPicker):
-        if stage == Stage.PRE_INV:
-            value = average_sample_point(self.rotation_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
-        elif stage == Stage.INV:
-            value = average_sample_point(self.pre_inv_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
-        elif stage == Stage.RATIO:
-            value = average_sample_point(self.inv_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
-        elif stage == Stage.GRADE:
-            value = average_sample_point(self.ratio_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
-        elif stage == Stage.GAIN_GRADE:
-            value = average_sample_point(self.grade_gain_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
-        else:
-            value = average_sample_point(self.grade_inter,
-                                         point_x, point_y, 16)
-            picker.update_color(value)
+        stage_mapping = {
+            Stage.PRE_INV: self.rotation_inter,
+            Stage.INV: self.pre_inv_inter,
+            Stage.RATIO: self.inv_inter,
+            Stage.GRADE: self.ratio_inter,
+            Stage.GAIN_GRADE: self.grade_gain_inter,
+        }
+        # fetch from stage mapping, defaulting back to the grade inter
+        buf = stage_mapping.get(stage, self.grade_inter)
+        if buf is None or len(buf) == 0:
+            return
+        # pick color with roi-awareness
+        roi_x0, roi_y0, roi_w, roi_h = self.current_roi
+        buf_x = (point_x - roi_x0) * (buf.shape[1] / max(1.0, roi_w))
+        buf_y = (point_y - roi_y0) * (buf.shape[0] / max(1.0, roi_h))
+        value = average_sample_point(buf, buf_x, buf_y, 16)
+        picker.update_color(value)
 
     @Slot()
     def set_max_preview_size(self, max_preview_size):

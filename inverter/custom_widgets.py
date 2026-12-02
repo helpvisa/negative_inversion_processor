@@ -40,6 +40,12 @@ class ImageView(QGraphicsView):
     def __init__(self, parent=None):
         super().__init__(parent)
         self._pick_mode = False
+        self._auto_fit = True  # fit image until manual zoom
+        # one-shot timer to delay ROI re-renders once panning settles
+        self._vp_timer = QTimer(self)
+        self._vp_timer.setSingleShot(True)
+        self._vp_timer.setInterval(40)
+        self._vp_timer.timeout.connect(self.viewportChanged.emit)
         # configure view properties
         self.setViewport(QOpenGLWidget())
         self.setBackgroundBrush(QBrush(QColor(128,128,128)))
@@ -48,6 +54,25 @@ class ImageView(QGraphicsView):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setDragMode(QGraphicsView.DragMode.ScrollHandDrag)
         self.setTransformationAnchor(self.ViewportAnchor.AnchorUnderMouse)
+        # schedule viewport updates on drag
+        # hand-dragging actually still updates the interal scrollbars
+        self.horizontalScrollBar().valueChanged.connect(self._schedule_viewport_update)
+        self.verticalScrollBar().valueChanged.connect(self._schedule_viewport_update)
+
+    def _schedule_viewport_update(self, *_):
+        self._vp_timer.start()
+
+    def fit_scene(self):
+        self._auto_fit = True
+        if not self.sceneRect().isEmpty():
+            self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self._schedule_viewport_update()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self._auto_fit and not self.sceneRect().isEmpty():
+            self.fitInView(self.sceneRect(), Qt.AspectRatioMode.KeepAspectRatio)
+        self._schedule_viewport_update()
 
     @Slot()
     def enable_pick_mode(self):
@@ -88,21 +113,14 @@ class ImageView(QGraphicsView):
 
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            # reset zoom
-            self.resetTransform()
-            # and re-center the view
-            scene_bounds = self.sceneRect()
-            center_x = scene_bounds.width() // 2
-            center_y = scene_bounds.height() // 2
-            self.centerOn(center_x, center_y)
+            self.fit_scene()
 
     def wheelEvent(self, event):
-        # zoom QGraphicsView in and out
+        self._auto_fit = False
         angle = event.angleDelta().y()
-        scale_factor = 1.1
-        if (angle < 0):
-            scale_factor = 1.0 / scale_factor
+        scale_factor = 1.1 if angle >= 0 else (1.0 / 1.1)
         self.scale(scale_factor, scale_factor)
+        self._schedule_viewport_update()
 
 
 class Scrubber(QWidget):

@@ -59,3 +59,18 @@ def float_dtype(image_data: np.ndarray) -> np.dtype:
     if image_data.dtype == np.float64:
         return np.dtype(np.float64)
     return np.dtype(np.float32)
+
+
+def build_mips(image_data: np.ndarray, min_edge: int = 512) -> list[np.ndarray]:
+    """
+    Build mipmaps for a given image.
+    """
+    mips = [image_data]
+    while min(mips[-1].shape[:2]) >= min_edge:
+        p = mips[-1]
+        h2, w2 = p.shape[0] // 2, p.shape[1] // 2
+        # 2x2 box filter
+        mip = (p[0:h2 * 2:2, 0:w2 * 2:2] + p[0:h2 * 2:2, 1:w2 * 2:2] +
+               p[1:h2 * 2:2, 0:w2 * 2:2] + p[1:h2 * 2:2, 1:w2 * 2:2]) * np.float32(0.25)
+        mips.append(mip)
+    return mips
