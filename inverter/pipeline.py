@@ -200,7 +200,7 @@ class ProcessingPipeline(QObject):
     colorPicked = Signal(tuple[float, float, float])
     messageRaised = Signal(str)
 
-    def __init__(self, max_preview_size=1280, analysis_inset=0.8):
+    def __init__(self, max_preview_size=MAX_PREVIEW_SIZE, analysis_inset=0.8):
         super().__init__()
         self.threadpool = WorkerThreadPool()
         self.edit_params = EditParams()
