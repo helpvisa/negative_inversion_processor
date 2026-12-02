@@ -148,11 +148,20 @@ class ProcessingPipeline(QObject):
         self.ratio_inter = []
         self.grade_gain_inter = []
         self.grade_inter = []
+        # queue up most recent change in-case one is already in-progress
+        self.processing_preview: bool = False
+        self.most_recent_change: EditParams = None
 
     # perform a deep comparison of self.edit_params and the new EditParams
     # passed in to determine where in the pipeline the reprocess needs to occur
-    def process_image(self, new_edit_params, force_refresh=False):
-        if force_refresh:
+    def process_image(self, new_edit_params: EditParams | None,
+                      force_refresh=False):
+        if self.processing_preview:
+            if new_edit_params:
+                self.most_recent_change = new_edit_params
+            print("Already processing; rejecting and waiting!", file=sys.stderr)
+            return
+        if force_refresh and new_edit_params:
             self.edit_params = new_edit_params
             PHOTO_INDEX[self.currently_loaded_filename]['edit_params'] = self.edit_params
             if self.edit_params.ffc_image:
@@ -163,10 +172,16 @@ class ProcessingPipeline(QObject):
             self.pre_inv_process(preview=True)
             update_sidecar(self.currently_loaded_filename)
         else:
-            difference = DeepDiff(self.edit_params, new_edit_params)
+            if not new_edit_params and self.most_recent_change:
+                diff_edit_params = self.most_recent_change
+            else:
+                diff_edit_params = new_edit_params
+            # always reset this at this point; we should be processing the
+            # "newest" change now
+            self.most_recent_change = None
+            difference = DeepDiff(self.edit_params, diff_edit_params)
             if difference:
-                print(difference, file=sys.stderr)
-                self.edit_params = new_edit_params
+                self.edit_params = diff_edit_params
                 # update the global photo index
                 PHOTO_INDEX[self.currently_loaded_filename]['edit_params'] = self.edit_params
                 # eventually, we check the difference to update only where
@@ -208,18 +223,21 @@ class ProcessingPipeline(QObject):
                 if any(key in changes for key in pre_inv_changes) or \
                    any(key in type_changes for key in pre_inv_changes):
                     self.pre_inv_process(preview=True)
-                if any(key in changes for key in inv_changes):
+                elif any(key in changes for key in inv_changes):
                     self.inv_process(preview=True)
-                if any(key in changes for key in ratio_changes):
+                elif any(key in changes for key in ratio_changes):
                     self.ratio_process(preview=True)
-                if any(key in changes for key in grade_changes):
+                elif any(key in changes for key in grade_changes):
                     self.grade_process(preview=True)
-                if any(key in changes for key in tonemap_changes):
+                elif any(key in changes for key in tonemap_changes):
                     self.tonemap_process(preview=True)
                 update_sidecar(self.currently_loaded_filename)
             
 
     def pre_inv_process(self, preview: bool = False):
+        # set here, so we can guarantee that if this is running, the value has
+        # been reset, and not in any potential non-processing stage
+        self.processing_preview = True
         ep = self.edit_params
 
         def current():
@@ -265,6 +283,7 @@ class ProcessingPipeline(QObject):
         self.threadpool.start(thread)
 
     def inv_process(self, preview: bool = False):
+        self.processing_preview = True
         ep = self.edit_params
 
         def current():
@@ -288,6 +307,7 @@ class ProcessingPipeline(QObject):
         self.threadpool.start(thread)
 
     def ratio_process(self, preview: bool = False):
+        self.processing_preview = True
         ep = self.edit_params
 
         def current():
@@ -323,6 +343,7 @@ class ProcessingPipeline(QObject):
         self.threadpool.start(thread)
 
     def grade_process(self, preview: bool = False):
+        self.processing_preview = True
         ep = self.edit_params
 
         def current():
@@ -355,6 +376,7 @@ class ProcessingPipeline(QObject):
         self.threadpool.start(thread)
 
     def tonemap_process(self, preview: bool = False):
+        self.processing_preview = True
         ep = self.edit_params
 
         def current():
@@ -392,6 +414,11 @@ class ProcessingPipeline(QObject):
 
         def proceed():
             self.previewUpdated.emit()
+            # we are now done with the preview!
+            self.processing_preview = False
+            # immediately retrigger, in case we have something in the queue
+            if self.most_recent_change:
+                self.process_image(None)
 
         thread = self.threadpool.instantiate_thread(current)
         self.threadpool.active_threads[thread.thread_id] = thread
