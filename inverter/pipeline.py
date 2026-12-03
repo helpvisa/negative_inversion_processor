@@ -34,7 +34,7 @@ from threads import WorkerThreadPool
 from PIL import Image
 from edit_params import EditParams, Stage
 from processing import (load_raw_image, save_image, rotate_image,
-                        straighten_image, crop_image,
+                        straighten_image, crop_image, compute_crop_rect,
                         white_balance, density_balance,
                         average_sample_point,
                         invert_to_density, to_density, density_to_luminance,
@@ -49,28 +49,6 @@ from global_vars import (PHOTO_INDEX,
                          DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
                          MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE)
 from helpers import get_resource_path, build_mips
-
-
-def compute_crop_rect(src_shape: tuple[int, ...],
-                      rotation, crop_width, crop_height,
-                      crop_offset_x, crop_offset_y):
-    """
-    Compute a crop rectangle based purely on the shape of the input image,
-    i.e. determine coords of a "cropped image" without actually cropping it
-    to save processing time.
-    """
-    src_h, src_w = src_shape[:2]
-    rot_k = int(rotation) % 4
-    rot_h, rot_w = (src_h, src_w) if (rot_k % 2 == 0) else (src_w, src_h)
-    if crop_width >= 1.0 and crop_height >= 1.0:
-        return 0, 0, rot_w, rot_h, rot_w, rot_h
-    target_w = max(1, min(rot_w, int(round(rot_w * crop_width))))
-    target_h = max(1, min(rot_h, int(round(rot_h * crop_height))))
-    center_x = (rot_w * 0.5) + (crop_offset_x * rot_w)
-    center_y = (rot_h * 0.5) + (crop_offset_y * rot_h)
-    start_x = max(0, min(int(round(center_x - target_w * 0.5)), rot_w - target_w))
-    start_y = max(0, min(int(round(center_y - target_h * 0.5)), rot_h - target_h))
-    return start_x, start_y, target_w, target_h, rot_w, rot_h
 
 
 def resolve_preview_target(crop_w: int, crop_h: int,
@@ -262,13 +240,17 @@ class ProcessingPipeline(QObject):
         self.view_scale = view_scale
         if not render or self.source_image is None:
             return
+        # return early if visible rectangle has not changed; prevents redundant
+        # re-rendering on, for example, some cropping changes
         ep = self.edit_params
         _, _, crop_w, crop_h, _, _ = compute_crop_rect(self.source_image.shape,
                                                        ep.rotation,
                                                        ep.crop_width,
                                                        ep.crop_height,
                                                        ep.crop_offset_x,
-                                                       ep.crop_offset_y)
+                                                       ep.crop_offset_y,
+                                                       ep.crop_ratio,
+                                                       ep.crop_portrait)
         roi, out_w, out_h = resolve_preview_target(crop_w, crop_h,
                                                    vis_rect, view_scale,
                                                    max_size=self.max_preview_size)
@@ -318,6 +300,7 @@ class ProcessingPipeline(QObject):
                     type_changes = difference['type_changes']
                 # change occurred in pre_inv_process
                 pre_inv_changes = ['root.ffc_image', 'root.rotation',
+                                   'root.crop_ratio', 'root.crop_portrait',
                                    'root.crop_angle', 'root.crop_offset_x',
                                    'root.crop_offset_y', 'root.crop_width',
                                    'root.crop_height', 'root.base_color',
@@ -373,7 +356,9 @@ class ProcessingPipeline(QObject):
                                                            ep.crop_width,
                                                            ep.crop_height,
                                                            ep.crop_offset_x,
-                                                           ep.crop_offset_y)
+                                                           ep.crop_offset_y,
+                                                           ep.crop_ratio,
+                                                           ep.crop_portrait)
                 vis_rect = self.vis_rect if (crop_w, crop_h) == self.current_crop_size else None
                 view_scale = self.view_scale if vis_rect is not None else None
                 roi, out_w, out_h = resolve_preview_target(crop_w, crop_h,
@@ -412,7 +397,9 @@ class ProcessingPipeline(QObject):
                                                  ep.crop_width,
                                                  ep.crop_height,
                                                  ep.crop_offset_x,
-                                                 ep.crop_offset_y)
+                                                 ep.crop_offset_y,
+                                                 ep.crop_ratio,
+                                                 ep.crop_portrait)
             # apply white balance
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(self.rotation_inter,
@@ -603,7 +590,9 @@ class ProcessingPipeline(QObject):
                                        ep.crop_width,
                                        ep.crop_height,
                                        ep.crop_offset_x,
-                                       ep.crop_offset_y)
+                                       ep.crop_offset_y,
+                                       ep.crop_ratio,
+                                       ep.crop_portrait)
             if ep.base_color is not None and ep.base_color.any():
                 wb_adjustment = white_balance(working_image,
                                               rgb_value=ep.base_color)

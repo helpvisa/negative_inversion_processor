@@ -74,7 +74,6 @@ class PrimaryImageView(QWidget):
     @Slot()
     def on_raw_loaded(self, *_):
         self.fit_on_next_frame = True
-        # self.view.fit_scene()
 
     @Slot()
     def sync_viewport_to_pipeline(self):
@@ -178,7 +177,7 @@ class ToolPanel(QWidget):
             self.crop_ratio_combobox.addItem(item['display'],
                                              userData=item['data'])
         self.crop_ratio_combobox.setCurrentText("Freeform")
-        self.crop_portrait_checkbox = QCheckBox("Portrait Orientation")
+        self.crop_portrait_checkbox = QCheckBox("Flip Crop Orientation")
         self.crop_ratio_layout.addWidget(self.crop_ratio_combobox)
         self.crop_ratio_layout.addWidget(self.crop_portrait_checkbox)
         self.crop_ratio_layout.addStretch()
@@ -607,42 +606,29 @@ class EditingDisplay(QWidget):
                 PHOTO_INDEX[entry]['edit_params'] = new_edit_params.copy()
                 update_sidecar(entry)
 
-    def sync_ui_sliders(self) -> str:
+    def sync_ui_sliders(self):
         # synchronise edit-value dependent sliders upon any change
         # return string representing what crop ratio to calculate
         tp = self.tool_panel
-        if tp.crop_ratio_combobox.currentData() != 0.00000:
-            if tp.crop_portrait_checkbox.isChecked():
-                tp.crop_height_slider.setEnabled(True)
-                tp.crop_width_slider.setEnabled(False)
-                return 'calc_width'
-            else:
-                tp.crop_width_slider.setEnabled(True)
-                tp.crop_height_slider.setEnabled(False)
-                return 'calc_height'
-        else:
-            tp.crop_width_slider.setEnabled(True)
+        if tp.crop_ratio_combobox.currentData() == 0 / 1:
             tp.crop_height_slider.setEnabled(True)
-            return ''
+        else:
+            tp.crop_height_slider.setEnabled(False)
             
 
     def update_edit_params(self):
         ep = self.edit_params
         tp = self.tool_panel
 
+        # update slider enable/disable state
+        self.sync_ui_sliders()
+
         ep.ffc_image = tp.ffc_label.text()
         ep.crop_angle = tp.crop_angle_slider.value()
         ep.crop_ratio = tp.crop_ratio_combobox.currentData()
         ep.crop_portrait = tp.crop_portrait_checkbox.isChecked()
-        # lock crop ratios
-        calc_crop = self.sync_ui_sliders()
-        if ep.crop_ratio and calc_crop:
-            if calc_crop == 'calc_width':
-                ep.crop_height = tp.crop_height_slider.value()
-                ep.crop_width = ep.crop_height * ep.crop_ratio
-            else:
-                ep.crop_width = tp.crop_width_slider.value()
-                ep.crop_height = ep.crop_width * ep.crop_ratio
+        ep.crop_width = tp.crop_width_slider.value()
+        ep.crop_height = tp.crop_height_slider.value()
         ep.crop_offset_x = tp.crop_offset_x_slider.value()
         ep.crop_offset_y = tp.crop_offset_y_slider.value()
         ep.skip_inversion = tp.skip_inversion_checkbox.isChecked()
@@ -748,7 +734,7 @@ class EditingDisplay(QWidget):
             tp.lut_output_combobox.setCurrentIndex(out_idx)
         tp.lut_input_combobox.blockSignals(False)
         tp.lut_output_combobox.blockSignals(False)
-        # and sync other UI sliders
+        # and sync UI slider enable/disable state
         self.sync_ui_sliders()
 
     def trigger_raw_load(self, image_path):

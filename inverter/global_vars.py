@@ -44,14 +44,14 @@ PREVIEW_SIZES = [
     {'data': 4160, 'display': "4k"}
 ]
 RATIOS = [
-    {'data': 1.00000, 'display': "1:1"},
-    {'data': 0.80000, 'display': "5:4"},
-    {'data': 0.75000, 'display': "4:3"},
-    {'data': 0.71429, 'display': "7:5"},
-    {'data': 0.66666, 'display': "3:2"},
-    {'data': 0.62500, 'display': "16:10"},
-    {'data': 0.56250, 'display': "16:9"},
-    {'data': 0.00000, 'display': "Freeform"}
+    {'data': 1 / 1, 'display': "1:1"},
+    {'data': 4 / 5, 'display': "5:4"},
+    {'data': 3 / 4, 'display': "4:3"},
+    {'data': 5 / 7, 'display': "7:5"},
+    {'data': 2 / 3, 'display': "3:2"},
+    {'data': 10 / 16, 'display': "16:10"},
+    {'data': 9 / 16, 'display': "16:9"},
+    {'data': 0 / 1, 'display': "Freeform"}
 ]
 
 
