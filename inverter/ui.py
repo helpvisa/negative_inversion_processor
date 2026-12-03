@@ -720,6 +720,8 @@ class EditingDisplay(QWidget):
         new_size = self.preview_quality_combobox.itemData(new_index)
         print(f"New preview size: {new_size}", file=sys.stderr)
         PIPELINE.set_max_preview_size(int(new_size))
+        # trigger re-render
+        self.image_preview.sync_viewport_to_pipeline()
 
     def open_ffc_selection_dialog(self):
         filter_string = "Camera RAW ("

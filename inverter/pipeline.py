@@ -815,4 +815,3 @@ class ProcessingPipeline(QObject):
     @Slot()
     def set_max_preview_size(self, max_preview_size):
         self.max_preview_size = max_preview_size
-        self.load_raw_file(self.currently_loaded_filename)
