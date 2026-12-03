@@ -28,6 +28,8 @@ def update_sidecar(filepath):
             "ffc_image": ep.ffc_image,
             "rotation": ep.rotation,
             "crop_angle": ep.crop_angle,
+            "crop_ratio": ep.crop_ratio,
+            "crop_portrait": ep.crop_portrait,
             "crop_width": ep.crop_width,
             "crop_height": ep.crop_height,
             "crop_offset_x": ep.crop_offset_x,

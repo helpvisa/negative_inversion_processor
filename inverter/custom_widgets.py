@@ -13,9 +13,10 @@
 # You should have received a copy of the GNU General Public License along with
 # Negative Inversion Processor. If not, see <https://www.gnu.org/licenses/>. 
 
-from PySide6.QtCore import (Qt, Slot, Signal, QPoint, QTimer)
+from PySide6.QtCore import (Qt, Slot, Signal, QPoint, QTimer, QEvent)
 from PySide6.QtGui import QColor, QBrush, QPainter, QCursor
-from PySide6.QtWidgets import (QApplication, QWidget, QGraphicsView,
+from PySide6.QtWidgets import (QApplication, QWidget,
+                               QGraphicsView, QGraphicsOpacityEffect,
                                QHBoxLayout, QVBoxLayout,
                                QLabel, QInputDialog, QPushButton,
                                QSpacerItem, QSizePolicy, QFrame)
@@ -252,13 +253,19 @@ class Scrubber(QWidget):
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.fillRect(self.rect(), QColor(self._background_color))
+        if self.isEnabled():
+            bgcol = self._background_color
+            fgcol = self._fill_color
+        else:
+            bgcol = "#444444"
+            fgcol = "#555555"
+        painter.fillRect(self.rect(), QColor(bgcol))
         fill = 0
         if self._max > self._min:
             fill = (self._value - self._min) / (self._max - self._min)
         painter.fillRect(0, 0,
                          int(self.width() * fill), self.height(),
-                         QColor(self._fill_color))
+                         QColor(fgcol))
 
 
 class LabeledSlider(QWidget):
@@ -274,6 +281,7 @@ class LabeledSlider(QWidget):
         super().__init__(parent)
         self.precision = precision
         self._emit_delay = emit_delay
+        self._opacity_effect = QGraphicsOpacityEffect(self)
 
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 8)
@@ -326,6 +334,15 @@ class LabeledSlider(QWidget):
         self.slider.setValue(int(value * self.precision))
         self.readout.setText(f"{value:.3f}")
         self.slider.blockSignals(False)
+
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.EnabledChange:
+            if self.isEnabled():
+                self._opacity_effect.setOpacity(1.0)
+                self.setGraphicsEffect(self._opacity_effect)
+            else:
+                self._opacity_effect.setOpacity(0.2)
+                self.setGraphicsEffect(self._opacity_effect)
 
 
 class ColorPicker(QWidget):

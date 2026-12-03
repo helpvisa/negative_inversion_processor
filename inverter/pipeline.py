@@ -196,7 +196,7 @@ class ProcessingPipeline(QObject):
     saveFinished = Signal()
     previewUpdated = Signal()
     editParamsUpdated = Signal()
-    photoIndexUpdated = Signal()
+    photoIndexUpdated = Signal(str)
     colorPicked = Signal(tuple[float, float, float])
     messageRaised = Signal(str)
 
@@ -750,7 +750,7 @@ class ProcessingPipeline(QObject):
                     self.edit_params = load_params_from_sidecar(name)
                     ref["edit_params"] = self.edit_params
                 self.editParamsUpdated.emit()
-                self.photoIndexUpdated.emit()
+                self.photoIndexUpdated.emit(name)
                 self.process_image(self.edit_params, force_refresh=True)
 
             # dummy function; raise message in UI

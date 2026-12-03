@@ -35,6 +35,8 @@ class EditParams:
     ffc_image: str = None
     rotation: int = 0
     crop_angle: float = 0.0
+    crop_ratio: float = 0.0
+    crop_portrait: bool = False
     crop_width: float = 1.0
     crop_height: float = 1.0
     crop_offset_x: float = 0.0

@@ -26,7 +26,8 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget,
                                QLabel, QPushButton, QFileDialog, QDialog,
                                QGraphicsScene, QSplitter,
                                QCheckBox, QGroupBox, QScrollArea, QComboBox,
-                               QSizePolicy, QListWidget, QMessageBox)
+                               QSizePolicy, QListWidget, QAbstractItemView,
+                               QMessageBox, QMenu)
 from custom_widgets import ImageView, LabeledSlider, ColorPicker
 from colour_management import linear_to_sRGB, get_supported_colour_profiles
 from edit_params import EditParams, Stage
@@ -34,9 +35,8 @@ from pipeline import ProcessingPipeline
 from processing import estimate_inversion_ratios
 from sidecars import load_params_from_sidecar, update_sidecar
 from global_vars import (GLOBAL_FLAGS, PHOTO_INDEX, SAVE_FORMATS,
-                         RAW_EXTENSIONS,
-                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
-                         MAX_PREVIEW_SIZE)
+                         RAW_EXTENSIONS, PREVIEW_SIZES, RATIOS,
+                         DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H)
 from helpers import get_resource_path
 
 
@@ -172,6 +172,16 @@ class ToolPanel(QWidget):
         self.ffc_layout.addWidget(self.ffc_button)
         self.crop_angle_slider = LabeledSlider("Straighten",
                                                -25.0, 25.0, 0.0, 500)
+        self.crop_ratio_layout = QHBoxLayout()
+        self.crop_ratio_combobox = QComboBox()
+        for item in RATIOS:
+            self.crop_ratio_combobox.addItem(item['display'],
+                                             userData=item['data'])
+        self.crop_ratio_combobox.setCurrentText("Freeform")
+        self.crop_portrait_checkbox = QCheckBox("Portrait Orientation")
+        self.crop_ratio_layout.addWidget(self.crop_ratio_combobox)
+        self.crop_ratio_layout.addWidget(self.crop_portrait_checkbox)
+        self.crop_ratio_layout.addStretch()
         self.crop_size_layout = QHBoxLayout()
         self.crop_width_slider = LabeledSlider("Crop Width",
                                                0.0, 1.0, 1.0, 1000)
@@ -208,6 +218,7 @@ class ToolPanel(QWidget):
                                              hide_value=True)
         pre_inversion_layout.addLayout(self.ffc_layout)
         pre_inversion_layout.addWidget(self.crop_angle_slider)
+        pre_inversion_layout.addLayout(self.crop_ratio_layout)
         pre_inversion_layout.addLayout(self.crop_size_layout)
         pre_inversion_layout.addLayout(self.crop_offset_layout)
         pre_inversion_layout.addLayout(self.pre_inv_orientation_layout)
@@ -215,6 +226,8 @@ class ToolPanel(QWidget):
         pre_inversion_layout.addWidget(self.pre_inv_wb_picker)
         pre_inversion_groupbox.setLayout(pre_inversion_layout)
         self.tools.extend([self.crop_angle_slider,
+                           self.crop_ratio_combobox,
+                           self.crop_portrait_checkbox,
                            self.crop_width_slider,
                            self.crop_height_slider,
                            self.crop_offset_x_slider,
@@ -405,19 +418,10 @@ class EditingDisplay(QWidget):
         self.paste_parameters_to_roll_button = QPushButton("Paste Current Parameters to Entire Roll")
         self.preview_quality_label = QLabel("Preview Quality")
         self.preview_quality_combobox = QComboBox()
-        self.preview_quality_combobox.addItem("Low",
-                                              userData=320)
-        self.preview_quality_combobox.addItem("Medium (Default)",
-                                              userData=640)
-        self.preview_quality_combobox.addItem("High",
-                                              userData=720)
-        self.preview_quality_combobox.addItem("Very High",
-                                              userData=1920)
-        self.preview_quality_combobox.addItem("Super High",
-                                              userData=2560)
-        self.preview_quality_combobox.addItem("Stupid High",
-                                              userData=4160)
-        self.preview_quality_combobox.setCurrentIndex(1)
+        for item in PREVIEW_SIZES:
+            self.preview_quality_combobox.addItem(item['display'],
+                                                  userData=item['data'])
+        self.preview_quality_combobox.setCurrentText("Medium")
         self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_picker = QComboBox()
@@ -433,7 +437,11 @@ class EditingDisplay(QWidget):
             self.format_combobox.addItem(item['display'],
                                          userData=item['data'])
         # file management side panel
+        # file list displaying photo index
         self.file_list = QListWidget()
+        self.file_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.file_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.file_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         # editing side panel
         self.scrollable_sidebar = QScrollArea()
         self.scrollable_sidebar.setWidgetResizable(True)
@@ -497,7 +505,8 @@ class EditingDisplay(QWidget):
         self.paste_parameters_to_roll_button.clicked.connect(self.paste_parameters_to_entire_index)
         self.save_button.clicked.connect(self.open_save_dialog)
         self.batch_export_button.clicked.connect(self.open_batch_export_dialog)
-        self.file_list.itemDoubleClicked.connect(self.handle_list_view_doubleclick)
+        self.file_list.itemActivated.connect(self.handle_list_view_activation)
+        self.file_list.customContextMenuRequested.connect(self.handle_list_view_menu)
         self.preview_quality_combobox.currentIndexChanged.connect(self.handle_preview_size_change)
         PIPELINE.rawLoaded.connect(self.update_current_filename_display)
         PIPELINE.messageRaised.connect(self.push_message)
@@ -598,13 +607,42 @@ class EditingDisplay(QWidget):
                 PHOTO_INDEX[entry]['edit_params'] = new_edit_params.copy()
                 update_sidecar(entry)
 
+    def sync_ui_sliders(self) -> str:
+        # synchronise edit-value dependent sliders upon any change
+        # return string representing what crop ratio to calculate
+        tp = self.tool_panel
+        if tp.crop_ratio_combobox.currentData() != 0.00000:
+            if tp.crop_portrait_checkbox.isChecked():
+                tp.crop_height_slider.setEnabled(True)
+                tp.crop_width_slider.setEnabled(False)
+                return 'calc_width'
+            else:
+                tp.crop_width_slider.setEnabled(True)
+                tp.crop_height_slider.setEnabled(False)
+                return 'calc_height'
+        else:
+            tp.crop_width_slider.setEnabled(True)
+            tp.crop_height_slider.setEnabled(True)
+            return ''
+            
+
     def update_edit_params(self):
         ep = self.edit_params
         tp = self.tool_panel
+
         ep.ffc_image = tp.ffc_label.text()
         ep.crop_angle = tp.crop_angle_slider.value()
-        ep.crop_width = tp.crop_width_slider.value()
-        ep.crop_height = tp.crop_height_slider.value()
+        ep.crop_ratio = tp.crop_ratio_combobox.currentData()
+        ep.crop_portrait = tp.crop_portrait_checkbox.isChecked()
+        # lock crop ratios
+        calc_crop = self.sync_ui_sliders()
+        if ep.crop_ratio and calc_crop:
+            if calc_crop == 'calc_width':
+                ep.crop_height = tp.crop_height_slider.value()
+                ep.crop_width = ep.crop_height * ep.crop_ratio
+            else:
+                ep.crop_width = tp.crop_width_slider.value()
+                ep.crop_height = ep.crop_width * ep.crop_ratio
         ep.crop_offset_x = tp.crop_offset_x_slider.value()
         ep.crop_offset_y = tp.crop_offset_y_slider.value()
         ep.skip_inversion = tp.skip_inversion_checkbox.isChecked()
@@ -647,6 +685,7 @@ class EditingDisplay(QWidget):
         tp = self.tool_panel
         tp.ffc_label.setText(ep.ffc_image)
         tp.crop_angle_slider.setValue(ep.crop_angle)
+        tp.crop_portrait_checkbox.setChecked(ep.crop_portrait)
         tp.crop_width_slider.setValue(ep.crop_width)
         tp.crop_height_slider.setValue(ep.crop_height)
         tp.crop_offset_x_slider.setValue(ep.crop_offset_x)
@@ -682,6 +721,11 @@ class EditingDisplay(QWidget):
         tp.power_slider.setValue(ep.power)
         tp.lut_checkbox.setChecked(ep.lut)
         tp.lut_selection_label.setText(ep.lut_name)
+        # set crop ratio
+        tp.crop_ratio_combobox.blockSignals(True)
+        crop_ratio_index = tp.crop_ratio_combobox.findData(ep.crop_ratio)
+        tp.crop_ratio_combobox.setCurrentIndex(crop_ratio_index)
+        tp.crop_ratio_combobox.blockSignals(False)
         # make sure that the selected profile actually exists
         supported_profiles = get_supported_colour_profiles()
         tp.lut_input_combobox.blockSignals(True)
@@ -704,6 +748,8 @@ class EditingDisplay(QWidget):
             tp.lut_output_combobox.setCurrentIndex(out_idx)
         tp.lut_input_combobox.blockSignals(False)
         tp.lut_output_combobox.blockSignals(False)
+        # and sync other UI sliders
+        self.sync_ui_sliders()
 
     def trigger_raw_load(self, image_path):
         global LOADED_RAW_PATH
@@ -712,9 +758,50 @@ class EditingDisplay(QWidget):
             PIPELINE.load_raw_file(image_path)
             LOADED_RAW_PATH = image_path
 
-    def handle_list_view_doubleclick(self, list_widget: QListWidget):
+    def update_list_view(self, name: str | None = None):
+        self.file_list.clear()
+        # sort the PHOTO_INDEX dictionary before redisplay
+        sorted_dictionary = dict(sorted(PHOTO_INDEX.items()))
+        for entry in sorted_dictionary:
+            self.file_list.addItem(entry)
+        # highlight most recently loaded file, if we received a name here
+        if name:
+            items = self.file_list.findItems(name, Qt.MatchFlag.MatchExactly)
+            if items:
+                self.file_list.setCurrentItem(items[0])
+
+    def handle_list_view_activation(self, list_widget: QListWidget):
         raw_text = list_widget.text()
         self.trigger_raw_load(raw_text)
+
+    def handle_list_view_menu(self, position):
+        clicked_item = self.file_list.itemAt(position)
+        if clicked_item and not clicked_item.isSelected():
+            self.list_widget.clearSelection()
+            clicked_item.setSelected(True)
+        selected_items = self.file_list.selectedItems()
+        if not selected_items:
+            return
+        menu = QMenu(self)
+        delete_action = menu.addAction("Remove selected item(s) from roll")
+        export_action = menu.addAction("Export selected item(s) to disk")
+        global_pos = self.file_list.viewport().mapToGlobal(position)
+        chosen_action = menu.exec(global_pos)
+        if chosen_action == delete_action:
+            self.handle_list_view_deletion(selected_items)
+        elif chosen_action == export_action:
+            # assemble PHOTO_INDEX style list of items to export
+            items_to_export = dict()
+            file_names = [item.text() for item in selected_items]
+            for entry in PHOTO_INDEX:
+                if entry in file_names:
+                    items_to_export[entry] = PHOTO_INDEX[entry]
+            self.open_batch_export_dialog(items_to_export)
+
+    def handle_list_view_deletion(self, items):
+        for item in items:
+            PHOTO_INDEX.pop(item.text(), None)
+        self.update_list_view()
 
     def handle_preview_size_change(self, new_index):
         new_size = self.preview_quality_combobox.itemData(new_index)
@@ -798,7 +885,7 @@ class EditingDisplay(QWidget):
                                       image_format=current_format,
                                       icc_profile=current_profile)
 
-    def open_batch_export_dialog(self):
+    def open_batch_export_dialog(self, item_batch: dict | None = None):
         # The general approach here:
         # We spin up a new thread that sits and waits until it finds a
         # 'clear' spot to kick off a new export; we cap things at 4
@@ -809,12 +896,17 @@ class EditingDisplay(QWidget):
         current_profile = self.profile_picker.currentData()
         selected_path = QFileDialog.getExistingDirectory()
 
+        if item_batch:
+            items_to_export = item_batch
+        else:
+            items_to_export = PHOTO_INDEX
+
         def push_exports():
             self.push_message("Initiating batch export.")
             batch_objs = []
             folder_path = Path(selected_path)
             images_to_export = 0
-            for entry in PHOTO_INDEX:
+            for entry in items_to_export:
                 images_to_export += 1
                 entry_path = Path(entry)
                 new_suffix = ".tiff"
@@ -854,7 +946,7 @@ class EditingDisplay(QWidget):
                 max_concurrent_exports = 1
             print(f"Running {max_concurrent_exports} exports at a time, max.",
                   file=sys.stderr)
-            self.push_message(f"Running {max_concurrent_exports} exports simultaneously."
+            self.push_message(f"Running up to {max_concurrent_exports} exports simultaneously."
                               " Preparing queue...")
             while self.images_exported < self.images_to_export and \
                   current_idx < len(batch_objs):
@@ -887,13 +979,6 @@ class EditingDisplay(QWidget):
                 self.images_to_export = 0
                 self.images_exported = 0
                 self.push_message("Finished exporting all images!")
-
-    def update_list_view(self):
-        self.file_list.clear()
-        # sort the PHOTO_INDEX dictionary before redisplay
-        sorted_dictionary = dict(sorted(PHOTO_INDEX.items()))
-        for entry in sorted_dictionary:
-            self.file_list.addItem(entry)
 
     def update_current_filename_display(self, filename: str):
         self.current_file_label.setText(filename)

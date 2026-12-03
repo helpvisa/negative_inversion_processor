@@ -33,6 +33,27 @@ RAW_EXTENSIONS = [
     "ptx", "pxn", "r3d", "raf", "raw", "rw2", "rwl", "sr2", "srf", "srw", "x3f",
     "ori"
 ]
+PREVIEW_SIZES = [
+    {'data': 128, 'display': "Very Low"},
+    {'data': 256, 'display': "Low"},
+    {'data': 512, 'display': "Medium"},
+    {'data': 1024, 'display': "High"},
+    {'data': 1280, 'display': "720p"},
+    {'data': 1920, 'display': "1080p"},
+    {'data': 2560, 'display': "2k"},
+    {'data': 4160, 'display': "4k"}
+]
+RATIOS = [
+    {'data': 1.00000, 'display': "1:1"},
+    {'data': 0.80000, 'display': "5:4"},
+    {'data': 0.75000, 'display': "4:3"},
+    {'data': 0.71429, 'display': "7:5"},
+    {'data': 0.66666, 'display': "3:2"},
+    {'data': 0.62500, 'display': "16:10"},
+    {'data': 0.56250, 'display': "16:9"},
+    {'data': 0.00000, 'display': "Freeform"}
+]
+
 
 DEFAULT_VIEWPORT_W = 640
 DEFAULT_VIEWPORT_H = 480

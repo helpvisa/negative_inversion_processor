@@ -96,6 +96,13 @@ def load_raw_image(path, fast_mode=False):
         load = load.astype('float32') / 255.0
     elif load.dtype == 'uint16':
         load = load.astype('float32') / 65535.0
+    # our current pipeline only supports 32-bit float (PIL errors otherwise)
+    # also, it's very consumptive of memory at 64 bit float... and the
+    # usefulness of the increased bit depth is dubious
+    elif load.dtype == 'float16':
+        load = load.astype('float32')
+    elif load.dtype == 'float64':
+        load = load.astype('float32')
     # convert colourspace if not RAW file
     if conversion_required:
         try:
