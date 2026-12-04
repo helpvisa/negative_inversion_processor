@@ -235,7 +235,7 @@ def crop_image(image_data,
                offset_x: float = 0.0, offset_y: float = 0.0,
                crop_ratio: float = 0.0, crop_portrait: bool = False):
     (start_x, start_y,
-     target_w, target_h) = compute_crop_rect(image_data.shape, 0,
+     target_w, target_h) = compute_crop_rect(image_data.shape,
                                              crop_width, crop_height,
                                              offset_x, offset_y,
                                              crop_ratio, crop_portrait)

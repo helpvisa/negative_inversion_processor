@@ -213,9 +213,9 @@ class ToolPanel(QWidget):
         self.pre_inv_wb_blue = LabeledSlider("Base B",
                                              0.0, 2.0, 1.0, 1000,
                                              "#8888ff")
-        self.base_color_layout.addWidget(self.pre_inv_wb_red)
-        self.base_color_layout.addWidget(self.pre_inv_wb_green)
         self.base_color_layout.addWidget(self.pre_inv_wb_blue)
+        self.base_color_layout.addWidget(self.pre_inv_wb_green)
+        self.base_color_layout.addWidget(self.pre_inv_wb_red)
         self.pre_inv_wb_picker = ColorPicker("Dmin - Base Color", Stage.PRE_INV,
                                              hide_value=True)
         pre_inversion_layout.addLayout(self.ffc_layout)
@@ -264,8 +264,8 @@ class ToolPanel(QWidget):
         inversion_layout.addLayout(checkbox_layout)
         # inversion_layout.addWidget(self.pivot_picker)
         inversion_layout.addWidget(self.pivot_slider)
-        inversion_layout.addWidget(self.red_ratio_slider)
         inversion_layout.addWidget(self.blue_ratio_slider)
+        inversion_layout.addWidget(self.red_ratio_slider)
         inversion_layout.addWidget(self.estimate_ratios_button)
         inversion_layout.addWidget(self.contrast_slider)
         inversion_groupbox.setLayout(inversion_layout)
@@ -290,9 +290,9 @@ class ToolPanel(QWidget):
         self.blue_gain_slider = LabeledSlider("B Gain",
                                               0.0, 2.0, 1.0, 1000,
                                               "#0000ff")
-        grading_gain_layout.addWidget(self.red_gain_slider)
-        grading_gain_layout.addWidget(self.green_gain_slider)
         grading_gain_layout.addWidget(self.blue_gain_slider)
+        grading_gain_layout.addWidget(self.green_gain_slider)
+        grading_gain_layout.addWidget(self.red_gain_slider)
         grading_tune_layout = QHBoxLayout()
         self.red_tune_slider = LabeledSlider("R Offset",
                                              -1.0, 1.0, 0.0, 1000,
@@ -303,9 +303,9 @@ class ToolPanel(QWidget):
         self.blue_tune_slider = LabeledSlider("B Offset",
                                               -1.0, 1.0, 0.0, 1000,
                                               "#eeeeff")
-        grading_tune_layout.addWidget(self.red_tune_slider)
-        grading_tune_layout.addWidget(self.green_tune_slider)
         grading_tune_layout.addWidget(self.blue_tune_slider)
+        grading_tune_layout.addWidget(self.green_tune_slider)
+        grading_tune_layout.addWidget(self.red_tune_slider)
         self.grading_wb_picker = ColorPicker("Pick White Balance", Stage.GAIN_GRADE,
                                              hide_value=True)
         self.bpc_slider = LabeledSlider("Black Point Compensation",
@@ -419,6 +419,9 @@ class EditingDisplay(QWidget):
         QShortcut("Shift+Space", self, activated=self.load_prev_image)
         QShortcut("Backspace", self, activated=self.load_prev_image)
         QShortcut("Left", self, activated=self.load_prev_image)
+        # rotate 90deg left/right
+        QShortcut("[", self, activated=lambda: self.update_rotation(1))
+        QShortcut("]", self, activated=lambda: self.update_rotation(-1))
         # select color targets
         QShortcut("A", self, activated=self.untarget_all)
         QShortcut("Q", self, activated=self.target_contrast)
@@ -430,6 +433,12 @@ class EditingDisplay(QWidget):
         QShortcut("S", self, activated=self.decrease_target_density)
         QShortcut("D", self, activated=self.reset_target_density)
         QShortcut("F", self, activated=self.increase_target_density)
+        # copy and paste params
+        QShortcut("Ctrl+C", self, activated=self.copy_parameters)
+        QShortcut("Ctrl+V", self, activated=self.paste_parameters)
+        QShortcut("Ctrl+Shift+V", self, activated=self.paste_parameters_to_entire_index)
+        # cropping controls
+        # contrast/cdl controls
 
         # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")

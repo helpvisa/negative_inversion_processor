@@ -1,3 +1,18 @@
+# This file is part of Negative Inversion Processor.
+#
+# Negative Inversion Processor  is free software: you can redistribute it
+# and/or modify it under the terms of the GNU General Public License as
+# published by the Free Software Foundation, either version 3 of the License,
+# or (at your option) any later version.
+# 
+# Negative Inversion Processor is distributed in the hope that it will be
+# useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General
+# Public License for more details.
+# 
+# You should have received a copy of the GNU General Public License along with
+# Negative Inversion Processor. If not, see <https://www.gnu.org/licenses/>. 
+
 import os
 import sys
 import numpy as np
@@ -8,11 +23,16 @@ def get_resource_path(relative_path):
     """
     Get absolute path to resource, relative current executable.
 
-    Required for exporting bundled binaries with PyInstaller.
+    Required for exporting bundled binaries with PyInstaller and Nuitka.
     """
-    try:
+    if hasattr(sys, "_MEIPASS"):
+        # PyInstaller onefile path
         base_path = sys._MEIPASS
-    except Exception:
+    elif "__compiled__" in globals():
+        # Nuitka path
+        base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    else:
+        # standard interpreter fallback
         base_path = os.path.abspath(".")
     return os.path.join(base_path, relative_path)
 
