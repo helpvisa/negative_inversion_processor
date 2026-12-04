@@ -20,7 +20,10 @@ import psutil
 import numpy as np
 from pathlib import Path
 from PySide6.QtCore import Qt, Slot
-from PySide6.QtGui import QImage, QPixmap, QPalette, QColor, QTransform
+from PySide6.QtGui import (QImage, QPixmap,
+                           QPalette, QColor,
+                           QTransform,
+                           QShortcut)
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget,
                                QVBoxLayout, QHBoxLayout,
                                QLabel, QPushButton, QFileDialog, QDialog,
@@ -407,7 +410,28 @@ class EditingDisplay(QWidget):
         self.images_exported = 0
         self.current_active_export_threads = 0
 
-        # controls
+        # keyboard controls for mouseless control
+        self.target_color_control = None
+        # next image
+        QShortcut("Space", self, activated=self.load_next_image)
+        QShortcut("Right", self, activated=self.load_next_image)
+        # previous image
+        QShortcut("Shift+Space", self, activated=self.load_prev_image)
+        QShortcut("Backspace", self, activated=self.load_prev_image)
+        QShortcut("Left", self, activated=self.load_prev_image)
+        # select color targets
+        QShortcut("A", self, activated=self.untarget_all)
+        QShortcut("Q", self, activated=self.target_contrast)
+        QShortcut("W", self, activated=self.target_blue)
+        QShortcut("E", self, activated=self.target_green)
+        QShortcut("R", self, activated=self.target_red)
+        QShortcut("T", self, activated=self.target_exposure)
+        # affect density of targeted control
+        QShortcut("S", self, activated=self.decrease_target_density)
+        QShortcut("D", self, activated=self.reset_target_density)
+        QShortcut("F", self, activated=self.increase_target_density)
+
+        # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")
         self.current_file_label.setSizePolicy(QSizePolicy.Policy.Preferred,
                                               QSizePolicy.Policy.Fixed)
@@ -544,6 +568,80 @@ class EditingDisplay(QWidget):
                 tool.valueChanged.connect(self.update_edit_params)
             elif hasattr(tool, "currentIndexChanged"):
                 tool.currentIndexChanged.connect(self.update_edit_params)
+
+    def load_next_image(self):
+        if self.file_list.count() > 1:
+            next_row = (self.file_list.currentRow() + 1) % self.file_list.count()
+            self.file_list.setCurrentRow(next_row)
+            self.trigger_raw_load(self.file_list.currentItem().text())
+        else:
+            self.push_message("No next image to load.")
+
+    def load_prev_image(self):
+        if self.file_list.count() > 1:
+            prev_row = (self.file_list.currentRow() - 1) % self.file_list.count()
+            self.file_list.setCurrentRow(prev_row)
+            self.trigger_raw_load(self.file_list.currentItem().text())
+        else:
+            self.push_message("No previous image to load.")
+
+    def target_blue(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = tp.blue_tune_slider
+        self.target_color_control.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+
+    def target_green(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = tp.green_tune_slider
+        self.target_color_control.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+
+    def target_red(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = tp.red_tune_slider
+        self.target_color_control.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+
+    def target_exposure(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = tp.exposure_slider
+        self.target_color_control.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+
+    def untarget_all(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = None
+
+    def target_contrast(self):
+        tp = self.tool_panel
+        if self.target_color_control:
+            self.target_color_control.untarget()
+        self.target_color_control = tp.final_contrast_slider
+        self.target_color_control.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+
+    def decrease_target_density(self):
+        if self.target_color_control:
+            self.target_color_control.decreaseValSteps(1)
+
+    def reset_target_density(self):
+        if self.target_color_control:
+            self.target_color_control.resetToDefault()
+
+    def increase_target_density(self):
+        if self.target_color_control:
+            self.target_color_control.increaseValSteps(1)
 
     def update_rotation(self, direction):
         ep = self.edit_params
@@ -794,7 +892,6 @@ class EditingDisplay(QWidget):
 
     def handle_preview_size_change(self, new_index):
         new_size = self.preview_quality_combobox.itemData(new_index)
-        print(f"New preview size: {new_size}", file=sys.stderr)
         PIPELINE.set_max_preview_size(int(new_size))
         # trigger re-render
         self.image_preview.sync_viewport_to_pipeline()

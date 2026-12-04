@@ -15,8 +15,8 @@
 
 from PySide6.QtCore import (Qt, Slot, Signal, QPoint, QTimer, QEvent)
 from PySide6.QtGui import QColor, QBrush, QPainter, QCursor
-from PySide6.QtWidgets import (QApplication, QWidget,
-                               QGraphicsView, QGraphicsOpacityEffect,
+from PySide6.QtWidgets import (QApplication, QWidget, QGraphicsView,
+                               QGraphicsOpacityEffect, QGraphicsColorizeEffect,
                                QHBoxLayout, QVBoxLayout,
                                QLabel, QInputDialog, QPushButton,
                                QSpacerItem, QSizePolicy, QFrame)
@@ -218,6 +218,24 @@ class Scrubber(QWidget):
                 self.valueChanged.emit(int(self._value))
                 self.update()
 
+    def increaseValSteps(self, step_count: int = 1):
+        new_value = max(self._min,
+                        min(self._value + ((self._max / 100) * step_count),
+                            self._max))
+        if new_value != self._value:
+            self._value = new_value
+            self.valueChanged.emit(int(self._value))
+            self.update()
+
+    def decreaseValSteps(self, step_count: int = 1):
+        new_value = max(self._min,
+                        min(self._value - ((self._max / 100) * step_count),
+                            self._max))
+        if new_value != self._value:
+            self._value = new_value
+            self.valueChanged.emit(int(self._value))
+            self.update()
+
     def wheelEvent(self, event):
         speed = 10.0
         modifiers = QApplication.keyboardModifiers()
@@ -243,12 +261,15 @@ class Scrubber(QWidget):
         else:
             self.set_last_mouse_x(None)
 
+    def resetToDefault(self):
+        if self._value != self._default:
+            self._value = self._default
+            self.valueChanged.emit(int(self._value))
+            self.update()
+
     def mouseDoubleClickEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
-            if self._value != self._default:
-                self._value = self._default
-                self.valueChanged.emit(int(self._value))
-                self.update()
+            self.resetToDefault()
 
     def paintEvent(self, event):
         painter = QPainter(self)
@@ -282,6 +303,8 @@ class LabeledSlider(QWidget):
         self.precision = precision
         self._emit_delay = emit_delay
         self._opacity_effect = QGraphicsOpacityEffect(self)
+        self._target_effect = QGraphicsColorizeEffect(self)
+        self._target_effect.setColor(QColor("#ffff88"))
 
         layout = QVBoxLayout()
         layout.setContentsMargins(0, 0, 0, 8)
@@ -329,6 +352,15 @@ class LabeledSlider(QWidget):
     def get_max_value(self):
         return self.slider.get_max_value() / self.precision
 
+    def resetToDefault(self):
+        self.slider.resetToDefault()
+
+    def increaseValSteps(self, step_count: int = 1):
+        self.slider.increaseValSteps(step_count)
+
+    def decreaseValSteps(self, step_count: int = 1):
+        self.slider.decreaseValSteps(step_count)
+
     def setValue(self, value):
         self.slider.blockSignals(True)
         self.slider.setValue(int(value * self.precision))
@@ -343,6 +375,14 @@ class LabeledSlider(QWidget):
             else:
                 self._opacity_effect.setOpacity(0.2)
                 self.setGraphicsEffect(self._opacity_effect)
+
+    def target(self):
+        self._target_effect.setStrength(0.6)
+        self.setGraphicsEffect(self._target_effect)
+
+    def untarget(self):
+        self._target_effect.setStrength(0.0)
+        self.setGraphicsEffect(self._target_effect)
 
 
 class ColorPicker(QWidget):
