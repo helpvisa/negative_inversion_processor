@@ -34,10 +34,11 @@ RAW_EXTENSIONS = [
     "ori"
 ]
 PREVIEW_SIZES = [
-    {'data': 128, 'display': "Very Low"},
-    {'data': 256, 'display': "Low"},
-    {'data': 512, 'display': "Medium"},
-    {'data': 1024, 'display': "High"},
+    {'data': 200, 'display': "Very Low"},
+    {'data': 400, 'display': "Low"},
+    {'data': 600, 'display': "Medium"},
+    {'data': 800, 'display': "High"},
+    {'data': 1000, 'display': "Very High"},
     {'data': 1280, 'display': "720p"},
     {'data': 1920, 'display': "1080p"},
     {'data': 2560, 'display': "2k"},
@@ -55,8 +56,8 @@ RATIOS = [
 ]
 
 
-DEFAULT_VIEWPORT_W = 640
-DEFAULT_VIEWPORT_H = 480
+DEFAULT_VIEWPORT_W = 600
+DEFAULT_VIEWPORT_H = 400
 MAX_PREVIEW_SIZE = DEFAULT_VIEWPORT_W
 MIN_PREVIEW_SIZE = 32
 
