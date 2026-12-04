@@ -70,7 +70,6 @@ def update_sidecar(filepath):
         final_path = filepath + ".nip.json"
         with open(final_path, 'w') as output:
             json.dump(payload, output)
-            print("Updated sidecar.", file=sys.stderr)
     else:
         print("No file found in index.", file=sys.stderr)
 

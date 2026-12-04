@@ -542,11 +542,6 @@ def white_balance(image_data, region=None, colourspace_weights=None,
         rc = factor / float(max(max_rgb_values[0], 1e-4))
         gc = 1.0
         bc = factor / float(max(max_rgb_values[2], 1e-4))
-    print(f"ADJUSTMENT: Balancing ({mode} mode)\n"
-          f"            RED:   {rc}\n"
-          f"            GREEN: {gc}\n"
-          f"            BLUE:  {bc}",
-          file=sys.stderr)
     adjustment = {
         "type": mode,
         "values": (rc, gc, bc)
@@ -564,8 +559,6 @@ def density_balance(image_data, region=None, exponent=1.0, ref_point_in=None,
     ref_in = None
     # introduce facility to use a baseline value from another image here?
     if ref_point_in:
-        print(f"CUSTOM: Custom pivot point: {ref_point_in}",
-              file=sys.stderr)
         green_in = image_data[ref_point_in[1], ref_point_in[0], 1]
         ref_in = [green_in, green_in, green_in]
     else:
@@ -579,20 +572,10 @@ def density_balance(image_data, region=None, exponent=1.0, ref_point_in=None,
     rexp = float(red_ratio * exponent)
     gexp = float(exponent)
     bexp = float(blue_ratio * exponent)
-    print(f"ADJUSTMENT: Density scale:\n"
-          f"            RED:   {rexp}\n"
-          f"            GREEN: {gexp}\n"
-          f"            BLUE:  {bexp}",
-          file=sys.stderr)
     # determine per-channel offset factor
     radd = float(ref_out[0] - (ref_in[0] * rexp))
     gadd = float(ref_out[1] - (ref_in[1] * gexp))
     badd = float(ref_out[2] - (ref_in[2] * bexp))
-    print(f"ADJUSTMENT: Density shift:\n"
-          f"            RED:   {radd}\n"
-          f"            GREEN: {gadd}\n"
-          f"            BLUE:  {badd}",
-          file=sys.stderr)
     # but we must actually return two adjustments for a "scale-and-shift"
     # scale must occur first
     scale_adjustment = {
