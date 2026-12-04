@@ -199,7 +199,7 @@ def straighten_image(image_data, angle: float, fast_mode: bool = False,
 
 
 def compute_crop_rect(src_shape: tuple[int, ...],
-                      rotation, crop_width, crop_height,
+                      crop_width, crop_height,
                       crop_offset_x, crop_offset_y,
                       crop_ratio, crop_portrait):
     """
@@ -208,28 +208,26 @@ def compute_crop_rect(src_shape: tuple[int, ...],
     to save processing time.
     """
     src_h, src_w = src_shape[:2]
-    rot_k = int(rotation) % 4
-    rot_h, rot_w = (src_h, src_w) if (rot_k % 2 == 0) else (src_w, src_h)
     if not crop_ratio and crop_width >= 1.0 and crop_height >= 1.0:
-        return 0, 0, rot_w, rot_h, rot_w, rot_h
+        return 0, 0, src_w, src_h
     if crop_ratio > 0.0:
         aspect = crop_ratio if crop_portrait else (1.0 / crop_ratio)
-        if (rot_w / rot_h) >= aspect:
-            max_h = float(rot_h)
+        if (src_w / src_h) >= aspect:
+            max_h = float(src_h)
             max_w = max_h * aspect
         else:
-            max_w = float(rot_w)
+            max_w = float(src_w)
             max_h = max_w / aspect
-        target_w = max(1, min(rot_w, int(round(max_w * crop_width))))
-        target_h = max(1, min(rot_h, int(round(max_h * crop_width))))
+        target_w = max(1, min(src_w, int(round(max_w * crop_width))))
+        target_h = max(1, min(src_h, int(round(max_h * crop_width))))
     else:
-        target_w = max(1, min(rot_w, int(round(rot_w * crop_width))))
-        target_h = max(1, min(rot_h, int(round(rot_h * crop_height))))
-    center_x = (rot_w * 0.5) + (crop_offset_x * rot_w)
-    center_y = (rot_h * 0.5) + (crop_offset_y * rot_h)
-    start_x = max(0, min(int(round(center_x - target_w * 0.5)), rot_w - target_w))
-    start_y = max(0, min(int(round(center_y - target_h * 0.5)), rot_h - target_h))
-    return start_x, start_y, target_w, target_h, rot_w, rot_h
+        target_w = max(1, min(src_w, int(round(src_w * crop_width))))
+        target_h = max(1, min(src_h, int(round(src_h * crop_height))))
+    center_x = (src_w * 0.5) + (crop_offset_x * src_w)
+    center_y = (src_h * 0.5) + (crop_offset_y * src_h)
+    start_x = max(0, min(int(round(center_x - target_w * 0.5)), src_w - target_w))
+    start_y = max(0, min(int(round(center_y - target_h * 0.5)), src_h - target_h))
+    return start_x, start_y, target_w, target_h
 
 
 def crop_image(image_data,
@@ -237,12 +235,12 @@ def crop_image(image_data,
                offset_x: float = 0.0, offset_y: float = 0.0,
                crop_ratio: float = 0.0, crop_portrait: bool = False):
     (start_x, start_y,
-     target_w, target_h,
-     rot_w, rot_h) = compute_crop_rect(image_data.shape, 0,
-                                       crop_width, crop_height,
-                                       offset_x, offset_y,
-                                       crop_ratio, crop_portrait)
-    if target_w == rot_w and target_h == rot_h:
+     target_w, target_h) = compute_crop_rect(image_data.shape, 0,
+                                             crop_width, crop_height,
+                                             offset_x, offset_y,
+                                             crop_ratio, crop_portrait)
+    height, width = image_data.shape[:2]
+    if target_w == width and target_h == height:
         return image_data
     return image_data[start_y:start_y + target_h, start_x:start_x + target_w]
 

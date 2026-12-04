@@ -441,6 +441,9 @@ class EditingDisplay(QWidget):
         self.file_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.file_list.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.file_list.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.file_list.setTextElideMode(Qt.TextElideMode.ElideLeft)
+        self.file_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.file_list.setUniformItemSizes(True)
         # editing side panel
         self.scrollable_sidebar = QScrollArea()
         self.scrollable_sidebar.setWidgetResizable(True)
