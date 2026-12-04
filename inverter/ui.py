@@ -405,13 +405,18 @@ class EditingDisplay(QWidget):
 
         # image preview / canvas
         self.image_preview = PrimaryImageView(self)
+        ip = self.image_preview
         self.performing_batch_export = False
         self.images_to_export = 0
         self.images_exported = 0
         self.current_active_export_threads = 0
 
+        # create tool panel earlier so we can target it in shortcuts
+        self.tool_panel = ToolPanel()
+        tp = self.tool_panel
+
         # keyboard controls for mouseless control
-        self.target_color_control = None
+        self.current_slider_target = None
         # next image
         QShortcut("Space", self, activated=self.load_next_image)
         QShortcut("Right", self, activated=self.load_next_image)
@@ -422,23 +427,44 @@ class EditingDisplay(QWidget):
         # rotate 90deg left/right
         QShortcut("[", self, activated=lambda: self.update_rotation(1))
         QShortcut("]", self, activated=lambda: self.update_rotation(-1))
-        # select color targets
-        QShortcut("A", self, activated=self.untarget_all)
-        QShortcut("Q", self, activated=self.target_contrast)
-        QShortcut("W", self, activated=self.target_blue)
-        QShortcut("E", self, activated=self.target_green)
-        QShortcut("R", self, activated=self.target_red)
-        QShortcut("T", self, activated=self.target_exposure)
+        # straightening and cropping controls
+        QShortcut("I", self, activated=lambda: self.increase_any_slider(tp.crop_angle_slider))
+        QShortcut("U", self, activated=lambda: self.decrease_any_slider(tp.crop_angle_slider))
+        QShortcut("H", self, activated=lambda: self.increase_any_slider(tp.crop_offset_x_slider))
+        QShortcut("L", self, activated=lambda: self.decrease_any_slider(tp.crop_offset_x_slider))
+        QShortcut("J", self, activated=lambda: self.increase_any_slider(tp.crop_offset_y_slider))
+        QShortcut("K", self, activated=lambda: self.decrease_any_slider(tp.crop_offset_y_slider))
+        QShortcut("Ctrl+H", self, activated=lambda: self.increase_any_slider(tp.crop_width_slider))
+        QShortcut("Ctrl+L", self, activated=lambda: self.decrease_any_slider(tp.crop_width_slider))
+        QShortcut("Ctrl+J", self, activated=lambda: self.increase_any_slider(tp.crop_height_slider))
+        QShortcut("Ctrl+K", self, activated=lambda: self.decrease_any_slider(tp.crop_height_slider))
+        # inversion checkboxes
+        QShortcut("Y", self, activated=lambda: self.toggle_any_checkbox(tp.skip_inversion_checkbox))
+        QShortcut("O", self, activated=lambda: self.toggle_any_checkbox(tp.bw_checkbox))
+        # select targets
+        QShortcut("A", self, activated=self.untarget_slider)
+        QShortcut("Z", self, activated=lambda: self.target_slider(tp.contrast_slider))
+        QShortcut("Q", self, activated=lambda: self.target_slider(tp.final_contrast_slider))
+        QShortcut("W", self, activated=lambda: self.target_slider(tp.blue_tune_slider))
+        QShortcut("E", self, activated=lambda: self.target_slider(tp.green_tune_slider))
+        QShortcut("R", self, activated=lambda: self.target_slider(tp.red_tune_slider))
+        QShortcut("T", self, activated=lambda: self.target_slider(tp.exposure_slider))
+        QShortcut("X", self, activated=lambda: self.target_slider(tp.slope_slider))
+        QShortcut("C", self, activated=lambda: self.target_slider(tp.offset_slider))
+        QShortcut("V", self, activated=lambda: self.target_slider(tp.power_slider))
         # affect density of targeted control
-        QShortcut("S", self, activated=self.decrease_target_density)
-        QShortcut("D", self, activated=self.reset_target_density)
-        QShortcut("F", self, activated=self.increase_target_density)
+        QShortcut("S", self, activated=self.decrease_target)
+        QShortcut("D", self, activated=self.reset_target)
+        QShortcut("F", self, activated=self.increase_target)
+        # tonemapping checkboxes
+        QShortcut("N", self, activated=lambda: self.toggle_any_checkbox(tp.tonemap_checkbox))
+        QShortcut("M", self, activated=lambda: self.toggle_any_checkbox(tp.lut_checkbox))
         # copy and paste params
         QShortcut("Ctrl+C", self, activated=self.copy_parameters)
         QShortcut("Ctrl+V", self, activated=self.paste_parameters)
         QShortcut("Ctrl+Shift+V", self, activated=self.paste_parameters_to_entire_index)
-        # cropping controls
-        # contrast/cdl controls
+        QShortcut("Ctrl+Return", self, activated=self.open_save_dialog)
+        QShortcut("Ctrl+Shift+Return", self, activated=self.open_batch_export_dialog)
 
         # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")
@@ -482,7 +508,6 @@ class EditingDisplay(QWidget):
         self.scrollable_sidebar.setWidgetResizable(True)
         self.scrollable_sidebar.setMinimumWidth(350)
         self.scrollable_sidebar.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.tool_panel = ToolPanel()
         self.scrollable_sidebar.setWidget(self.tool_panel)
         # statusbar
         self.message_queue = []
@@ -533,8 +558,6 @@ class EditingDisplay(QWidget):
 
         # wiring up functions
         # include some quick shorthand variables for readability
-        tp = self.tool_panel
-        ip = self.image_preview
         self.load_button.clicked.connect(self.open_load_dialog)
         self.load_folder_button.clicked.connect(self.open_load_folder_dialog)
         self.paste_parameters_to_roll_button.clicked.connect(self.paste_parameters_to_entire_index)
@@ -571,6 +594,10 @@ class EditingDisplay(QWidget):
         tp.grading_wb_picker.colorChanged.connect(self.update_grading_panel)
         # update_edit_params on change of any subvalue of ToolPanel
         for tool in tp.tools:
+            # have to checked toggled as well as clicked now that we
+            # are using shortcuts
+            if hasattr(tool, "toggled"):
+                tool.toggled.connect(self.update_edit_params)
             if hasattr(tool, "clicked"):
                 tool.clicked.connect(self.update_edit_params)
             elif hasattr(tool, "valueChanged"):
@@ -594,63 +621,45 @@ class EditingDisplay(QWidget):
         else:
             self.push_message("No previous image to load.")
 
-    def target_blue(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = tp.blue_tune_slider
-        self.target_color_control.target()
-        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+    def target_slider(self, slider):
+        if self.current_slider_target:
+            self.current_slider_target.untarget()
+        self.current_slider_target = slider
+        self.current_slider_target.target()
+        self.scrollable_sidebar.ensureWidgetVisible(self.current_slider_target)
 
-    def target_green(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = tp.green_tune_slider
-        self.target_color_control.target()
-        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+    def untarget_slider(self):
+        if self.current_slider_target:
+            self.current_slider_target.untarget()
+        self.current_slider_target = None
 
-    def target_red(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = tp.red_tune_slider
-        self.target_color_control.target()
-        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+    def decrease_target(self):
+        if self.current_slider_target:
+            self.current_slider_target.decreaseValSteps(1)
 
-    def target_exposure(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = tp.exposure_slider
-        self.target_color_control.target()
-        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+    def reset_target(self):
+        if self.current_slider_target:
+            self.current_slider_target.resetToDefault()
 
-    def untarget_all(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = None
+    def increase_target(self):
+        if self.current_slider_target:
+            self.current_slider_target.increaseValSteps(1)
 
-    def target_contrast(self):
-        tp = self.tool_panel
-        if self.target_color_control:
-            self.target_color_control.untarget()
-        self.target_color_control = tp.final_contrast_slider
-        self.target_color_control.target()
-        self.scrollable_sidebar.ensureWidgetVisible(self.target_color_control)
+    def decrease_any_slider(self, slider):
+        if slider.isEnabled():
+            slider.decreaseValSteps(1)
 
-    def decrease_target_density(self):
-        if self.target_color_control:
-            self.target_color_control.decreaseValSteps(1)
+    def reset_any_slider(self, slider):
+        if slider.isEnabled():
+            slider.resetToDefault()
 
-    def reset_target_density(self):
-        if self.target_color_control:
-            self.target_color_control.resetToDefault()
+    def increase_any_slider(self, slider):
+        if slider.isEnabled():
+            slider.increaseValSteps(1)
 
-    def increase_target_density(self):
-        if self.target_color_control:
-            self.target_color_control.increaseValSteps(1)
+    def toggle_any_checkbox(self, checkbox):
+        if checkbox.isEnabled():
+            checkbox.setChecked(not checkbox.isChecked())
 
     def update_rotation(self, direction):
         ep = self.edit_params
