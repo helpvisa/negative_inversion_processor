@@ -788,6 +788,16 @@ class EditingDisplay(QWidget):
         self.edit_params = PIPELINE.edit_params.copy()
         ep = self.edit_params
         tp = self.tool_panel
+        # block signals to prevent early loads / edit corruption
+        tp.crop_ratio_combobox.blockSignals(True)
+        tp.crop_portrait_checkbox.blockSignals(True)
+        tp.skip_inversion_checkbox.blockSignals(True)
+        tp.bw_checkbox.blockSignals(True)
+        tp.tonemap_checkbox.blockSignals(True)
+        tp.lut_checkbox.blockSignals(True)
+        tp.lut_input_combobox.blockSignals(True)
+        tp.lut_output_combobox.blockSignals(True)
+        # now (safely) set params
         tp.ffc_label.setText(ep.ffc_image)
         tp.crop_angle_slider.setValue(ep.crop_angle)
         tp.crop_portrait_checkbox.setChecked(ep.crop_portrait)
@@ -827,14 +837,10 @@ class EditingDisplay(QWidget):
         tp.lut_checkbox.setChecked(ep.lut)
         tp.lut_selection_label.setText(ep.lut_name)
         # set crop ratio
-        tp.crop_ratio_combobox.blockSignals(True)
         crop_ratio_index = tp.crop_ratio_combobox.findData(ep.crop_ratio)
         tp.crop_ratio_combobox.setCurrentIndex(crop_ratio_index)
-        tp.crop_ratio_combobox.blockSignals(False)
         # make sure that the selected profile actually exists
         supported_profiles = get_supported_colour_profiles()
-        tp.lut_input_combobox.blockSignals(True)
-        tp.lut_output_combobox.blockSignals(True)
         if ep.lut_input_cs not in supported_profiles:
             self.push_message("ERROR: LUT Input Colourspace not available. "
                               "Reverting to default.")
@@ -851,6 +857,13 @@ class EditingDisplay(QWidget):
         else:
             out_idx = supported_profiles.index(ep.lut_output_cs)
             tp.lut_output_combobox.setCurrentIndex(out_idx)
+        # now re-enable signals after setting everything
+        tp.crop_ratio_combobox.blockSignals(False)
+        tp.crop_portrait_checkbox.blockSignals(False)
+        tp.skip_inversion_checkbox.blockSignals(False)
+        tp.bw_checkbox.blockSignals(False)
+        tp.tonemap_checkbox.blockSignals(False)
+        tp.lut_checkbox.blockSignals(False)
         tp.lut_input_combobox.blockSignals(False)
         tp.lut_output_combobox.blockSignals(False)
         # and sync UI slider enable/disable state
