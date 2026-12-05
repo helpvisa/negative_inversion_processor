@@ -19,7 +19,7 @@ import tifffile
 import numpy as np
 from pathlib import Path
 from PIL import Image, ImageCms
-from helpers import determine_m43, float_dtype
+from helpers import determine_m43, float_dtype, get_resource_path
 from global_vars import RAW_EXTENSIONS
 
 
@@ -106,8 +106,7 @@ def load_raw_image(path, fast_mode=False):
     # convert colourspace if not RAW file
     if conversion_required:
         try:
-            current_root = Path(__file__).resolve().parent
-            output_profile_path = current_root / ".." / "icc_profiles" / "Rec2020-elle-V4-g10.icc"
+            output_profile_path = get_resource_path("icc_profiles/Rec2020-elle-V4-g10.icc")
             input_profile = ImageCms.createProfile("sRGB")
             if icc_data is not None:
                 input_profile = icc_data

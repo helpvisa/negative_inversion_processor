@@ -19,8 +19,8 @@ python3 -m nuitka --mode=onefile \
                   --output-filename=nip \
                   --windows-console-mode=disable \
                   --windows-icon-from-ico=nip.ico \
+                  --follow-imports \
                   --enable-plugin=pyside6 \
-                  --include-package=inverter \
                   --include-package=imagecodecs \
                   --include-package-data=imagecodecs \
                   --include-package=colour \
@@ -29,4 +29,4 @@ python3 -m nuitka --mode=onefile \
                   --include-data-files=nip.ico=nip.ico \
                   --include-data-dir=icc_profiles=icc_profiles \
                   --include-data-files=inverter/styles.qss=inverter/styles.qss \
-                  inverter/ui.py \
+                  inverter/ui.py

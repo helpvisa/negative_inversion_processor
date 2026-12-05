@@ -30,10 +30,10 @@ def get_resource_path(relative_path):
         base_path = sys._MEIPASS
     elif "__compiled__" in globals():
         # Nuitka path
-        base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        base_path = os.path.dirname(os.path.abspath(__file__))
     else:
         # standard interpreter fallback
-        base_path = os.path.abspath(".")
+        base_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base_path, relative_path)
 
 
