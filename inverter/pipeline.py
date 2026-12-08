@@ -39,7 +39,7 @@ from processing import (load_raw_image, save_image, rotate_image,
                         average_sample_point,
                         invert_to_density, to_density, density_to_luminance,
                         convert_to_grayscale_from_g, apply_addition,
-                        apply_gain, apply_ffc)
+                        apply_gain, apply_ffc, sharpen_image)
 from custom_widgets import ColorPicker
 from colour_management import (aces_tonemap, agx_tonemap, linear_to_ACEScct,
                                acescct_to_linear, linear_to_sRGB,
@@ -332,9 +332,10 @@ class ProcessingPipeline(QObject):
                                  'root.bpc']
                 tonemap_changes = ['root.final_exposure', 'root.tonemap',
                                    'root.slope', 'root.offset', 'root.power',
-                                   'root.final_contrast', 'root.lut',
-                                   'root.lut_name', 'root.lut_input_cs',
-                                   'root.lut_output_cs', 'root.tonemap_style']
+                                   'root.sharpening', 'root.final_contrast',
+                                   'root.lut', 'root.lut_name',
+                                   'root.lut_input_cs', 'root.lut_output_cs',
+                                   'root.tonemap_style']
                 if 'root.ffc_image' in changes or 'root.ffc_image' in type_changes:
                     print("ffc_image changed!", file=sys.stderr)
                     if self.edit_params.ffc_image:
@@ -538,6 +539,14 @@ class ProcessingPipeline(QObject):
             self.final_preview = linear_to_ACEScct(self.grade_inter)
             self.final_preview = np.pow(np.maximum(self.final_preview * ep.slope + ep.offset, 0.0),
                                         ep.power)
+            # apply sharpening while in ACEScct
+            # sharpening in log space should help prevent dark haloing
+            # calculate current render scale for accurate sharpening preview
+            current_render_scale = self.final_preview.shape[1] / max(1.0, self.current_roi[2])
+            self.final_preview = sharpen_image(self.final_preview,
+                                               amount=ep.sharpening,
+                                               scale=current_render_scale)
+            print(ep.sharpening, file=sys.stderr)
             self.final_preview = acescct_to_linear(self.final_preview)
             self.final_preview = np.pow(self.final_preview, ep.final_contrast)
             # apply final makeup gain
@@ -653,6 +662,9 @@ class ProcessingPipeline(QObject):
             linear_to_ACEScct(working_image, out=working_image)
             np.pow(np.maximum(working_image * ep.slope + ep.offset, 0.0),
                    ep.power, out=working_image)
+            # sharpening in log space
+            sharpen_image(working_image, amount=ep.sharpening,
+                          out=working_image)
             acescct_to_linear(working_image, out=working_image)
             np.pow(working_image, ep.final_contrast, out=working_image)
             # apply final makeup gain

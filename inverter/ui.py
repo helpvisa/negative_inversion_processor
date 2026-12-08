@@ -343,6 +343,8 @@ class ToolPanel(QWidget):
         cdl_layout.addWidget(self.slope_slider)
         cdl_layout.addWidget(self.offset_slider)
         cdl_layout.addWidget(self.power_slider)
+        self.sharpening_slider = LabeledSlider("Sharpening",
+                                               0.0, 2.0, 0.0, 500)
         self.final_contrast_slider = LabeledSlider("Final Contrast",
                                                    0.1, 4.0, 1.0, 500,
                                                    "#ffffff")
@@ -378,6 +380,7 @@ class ToolPanel(QWidget):
         lut_selection_layout.addWidget(self.lut_selection_label)
         lut_selection_layout.addWidget(self.lut_selection_button)
         tonemap_layout.addLayout(cdl_layout)
+        tonemap_layout.addWidget(self.sharpening_slider)
         tonemap_layout.addWidget(self.final_contrast_slider)
         tonemap_layout.addWidget(self.exposure_slider)
         tonemap_layout.addLayout(tonemap_checkbox_layout)
@@ -389,6 +392,7 @@ class ToolPanel(QWidget):
         self.tools.extend([self.slope_slider,
                            self.offset_slider,
                            self.power_slider,
+                           self.sharpening_slider,
                            self.final_contrast_slider,
                            self.exposure_slider,
                            self.tonemap_checkbox,
@@ -459,6 +463,7 @@ class EditingDisplay(QWidget):
         QShortcut("X", self, activated=lambda: self.target_slider(tp.slope_slider))
         QShortcut("C", self, activated=lambda: self.target_slider(tp.offset_slider))
         QShortcut("V", self, activated=lambda: self.target_slider(tp.power_slider))
+        QShortcut("B", self, activated=lambda: self.target_slider(tp.sharpening_slider))
         # affect density of targeted control
         QShortcut("S", self, activated=self.decrease_target)
         QShortcut("D", self, activated=self.reset_target)
@@ -785,6 +790,7 @@ class EditingDisplay(QWidget):
         ep.slope = tp.slope_slider.value()
         ep.offset = tp.offset_slider.value()
         ep.power = tp.power_slider.value()
+        ep.sharpening = tp.sharpening_slider.value()
         ep.lut = tp.lut_checkbox.isChecked()
         ep.lut_name = tp.lut_selection_label.text()
         ep.lut_input_cs = tp.lut_input_combobox.currentData()
@@ -843,6 +849,7 @@ class EditingDisplay(QWidget):
         tp.slope_slider.setValue(ep.slope)
         tp.offset_slider.setValue(ep.offset)
         tp.power_slider.setValue(ep.power)
+        tp.sharpening_slider.setValue(ep.sharpening)
         tp.lut_checkbox.setChecked(ep.lut)
         tp.lut_selection_label.setText(ep.lut_name)
         # set tonemap style

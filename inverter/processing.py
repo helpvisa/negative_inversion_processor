@@ -19,8 +19,9 @@ import tifffile
 import numpy as np
 from pathlib import Path
 from PIL import Image, ImageCms
+from scipy import ndimage
 from helpers import determine_m43, float_dtype, get_resource_path
-from global_vars import RAW_EXTENSIONS
+from global_vars import RAW_EXTENSIONS, REC2020_WEIGHTS
 
 
 CHUNK_TARGET = 1048576  # roughly ~4MiB target strip
@@ -446,7 +447,7 @@ def density_to_luminance(image_data, scale=0.01, out: np.ndarray = None):
     return out
 
 
-def convert_to_grayscale(image_data, colourspace_weights):
+def convert_to_grayscale(image_data, colourspace_weights = REC2020_WEIGHTS):
     working_weights = np.asarray(colourspace_weights,
                                  dtype=float_dtype(image_data))
     return np.dot(image_data, working_weights)
@@ -617,6 +618,56 @@ def normalize_image(image_data, colourspace_weights, analysis_inset=0.5):
         "inset": analysis_inset
     }
     return adjustment
+
+
+def sharpen_image(image_data: np.ndarray,
+                  fine_radius: float = 0.5,
+                  coarse_radius: float = 1.6,
+                  amount: float = 0.0,
+                  scale: float = 1.0,
+                  out: np.ndarray = None):
+    """
+    Bandpass difference-of-gaussians based image sharpening.
+
+    Scale is used to scale coarse_radius up/down with preview pipeline.
+    """
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        if is_grayscale:
+            lum = image_data[y:y + step]
+        else:
+            lum = convert_to_grayscale(image_data[y:y + step])
+        scaled_fine_radius = fine_radius * scale
+        # disable if too small; no sense in blurring as mipmaps have likely
+        # already done this for us
+        if scaled_fine_radius < 0.3:
+            scaled_fine_radius = 0.0
+        # keep a coarse minimum to prevent it from blurring 'inside' pixels
+        scaled_coarse_radius = max(coarse_radius * scale, 0.5)
+        # light blur to clear up noise
+        fine_clean = ndimage.gaussian_filter(lum,
+                                             sigma=scaled_fine_radius,
+                                             mode="nearest")
+        # coarse blur to create unsharp mask
+        mask_radius = (scaled_coarse_radius**2 - scaled_fine_radius**2) ** 0.5
+        coarse_blur = ndimage.gaussian_filter(fine_clean,
+                                              sigma=mask_radius,
+                                              mode='nearest')
+        # boost midrange detail between the two blurs
+        detail = (fine_clean - coarse_blur) * amount
+
+        # re-apply to colour image
+        new_lum = lum + detail
+        gain = new_lum / lum
+        if is_grayscale:
+            out[y:y + step] = image_data[y:y + step] * gain
+        else:
+            out[y:y + step] = image_data[y:y + step] * gain[..., np.newaxis]
+    return out
 
 
 def process_all_adjustments(image_data, adjustments):
