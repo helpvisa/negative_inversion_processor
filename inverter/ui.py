@@ -349,9 +349,14 @@ class ToolPanel(QWidget):
         self.exposure_slider = LabeledSlider("Exposure (Stops)",
                                              -10.0, 10.0, 0.0, 400)
         self.tonemap_checkbox = QCheckBox("Apply Tonemapping")
+        self.tonemap_combobox = QComboBox()
+        self.tonemap_combobox.addItem("AgX (darktable)", userData="agx")
+        self.tonemap_combobox.addItem("ACES", userData="aces")
+        self.tonemap_combobox.setCurrentIndex(0)
         self.lut_checkbox = QCheckBox("Apply LUT")
         tonemap_checkbox_layout.addWidget(self.tonemap_checkbox)
-        tonemap_checkbox_layout.addWidget(self.lut_checkbox)
+        tonemap_checkbox_layout.addWidget(self.tonemap_combobox)
+        tonemap_checkbox_layout.addStretch()
         self.lut_input_combobox_label = QLabel("LUT Input Colourspace")
         self.lut_input_combobox = QComboBox()
         self.lut_output_combobox_label = QLabel("LUT Output Colourspace")
@@ -376,6 +381,7 @@ class ToolPanel(QWidget):
         tonemap_layout.addWidget(self.final_contrast_slider)
         tonemap_layout.addWidget(self.exposure_slider)
         tonemap_layout.addLayout(tonemap_checkbox_layout)
+        tonemap_layout.addWidget(self.lut_checkbox)
         tonemap_layout.addLayout(lut_label_layout)
         tonemap_layout.addLayout(lut_layout)
         tonemap_layout.addLayout(lut_selection_layout)
@@ -386,6 +392,7 @@ class ToolPanel(QWidget):
                            self.final_contrast_slider,
                            self.exposure_slider,
                            self.tonemap_checkbox,
+                           self.tonemap_combobox,
                            self.lut_checkbox,
                            self.lut_input_combobox,
                            self.lut_output_combobox])
@@ -774,6 +781,7 @@ class EditingDisplay(QWidget):
         ep.final_contrast = tp.final_contrast_slider.value()
         ep.final_exposure = tp.exposure_slider.value()
         ep.tonemap = tp.tonemap_checkbox.isChecked()
+        ep.tonemap_style = tp.tonemap_combobox.currentData()
         ep.slope = tp.slope_slider.value()
         ep.offset = tp.offset_slider.value()
         ep.power = tp.power_slider.value()
@@ -794,6 +802,7 @@ class EditingDisplay(QWidget):
         tp.skip_inversion_checkbox.blockSignals(True)
         tp.bw_checkbox.blockSignals(True)
         tp.tonemap_checkbox.blockSignals(True)
+        tp.tonemap_combobox.blockSignals(True)
         tp.lut_checkbox.blockSignals(True)
         tp.lut_input_combobox.blockSignals(True)
         tp.lut_output_combobox.blockSignals(True)
@@ -836,6 +845,9 @@ class EditingDisplay(QWidget):
         tp.power_slider.setValue(ep.power)
         tp.lut_checkbox.setChecked(ep.lut)
         tp.lut_selection_label.setText(ep.lut_name)
+        # set tonemap style
+        tonemap_style_index = tp.tonemap_combobox.findData(ep.tonemap_style)
+        tp.tonemap_combobox.setCurrentIndex(tonemap_style_index)
         # set crop ratio
         crop_ratio_index = tp.crop_ratio_combobox.findData(ep.crop_ratio)
         tp.crop_ratio_combobox.setCurrentIndex(crop_ratio_index)
@@ -863,6 +875,7 @@ class EditingDisplay(QWidget):
         tp.skip_inversion_checkbox.blockSignals(False)
         tp.bw_checkbox.blockSignals(False)
         tp.tonemap_checkbox.blockSignals(False)
+        tp.tonemap_combobox.blockSignals(False)
         tp.lut_checkbox.blockSignals(False)
         tp.lut_input_combobox.blockSignals(False)
         tp.lut_output_combobox.blockSignals(False)

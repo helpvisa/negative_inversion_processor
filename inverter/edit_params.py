@@ -79,8 +79,8 @@ class EditParams:
     lut_name: str = None
     lut_input_cs: str = "DaVinci Wide Gamut"
     lut_output_cs: str = "Gamma 2.2 Encoded Rec.709"
-    
     tonemap: bool = False
+    tonemap_style: str = "agx"
     
 
     def copy(self) -> "EditParams":

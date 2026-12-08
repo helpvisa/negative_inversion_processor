@@ -46,6 +46,19 @@ ACES_MAT_OUT = np.array([
     [0.0069938, 0.9806634, 0.0123411],
     [0.0047768, -0.0381346, 1.0333577]
 ])
+# and AgX inset / outset
+# determine programatically from darktable "blender-like" defaults
+# 'baked' here as two hard-coded matrices
+AGX_MAT_IN = np.array([
+    [0.85662717, 0.09512124, 0.04825161],
+    [0.13731897, 0.76124200, 0.10143904],
+    [0.11189821, 0.07679942, 0.81130236]
+])
+AGX_MAT_OUT = np.array([
+    [1.12710060, -0.11060664, -0.01649393],
+    [-0.14132975, 1.15782370, -0.01649393],
+    [-0.14132975, -0.11060664, 1.25193640]
+])
 
 
 def get_supported_colour_profiles():
@@ -142,6 +155,64 @@ def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
         out_chunk = a @ mat_out.T if not is_grayscale else a
         np.clip(out_chunk, 0.0, 1.0, out=out_chunk)
         out[y:y + step] = out_chunk
+    return out
+
+
+def agx_tonemap(image_data,
+                black_ev: float = -10.0,
+                white_ev: float = 6.5,
+                contrast: float = 3.0,
+                toe_power: float = 1.5,
+                shoulder_power: float = 3.3,
+                out: np.ndarray = None):
+    """
+    AgX-style tonemapper inspired by the version found in darktable.
+
+    Inset and outset matrices derived from Blender for linear Rec.2020 input
+    and output.
+    """
+    working_dtype = float_dtype(image_data)
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
+
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+
+    mat_in = AGX_MAT_IN.astype(working_dtype, copy=False)
+    mat_out = AGX_MAT_OUT.astype(working_dtype, copy=False)
+
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        v = np.asarray(image_data[y:y + step], dtype=working_dtype)
+        if not is_grayscale:
+            v = v @ mat_in.T
+        # ensure no negative values before log2
+        # encode relative to an 18% middle gray
+        # 0.18 is used since agx inset puts us into a gamma 2.2 space
+        v = np.log2(np.maximum(v / 0.18, 1e-10))
+        v = np.clip((v - black_ev) / (white_ev - black_ev), 0.0, 1.0)
+        px = -black_ev / (white_ev - black_ev)
+        py = 0.18 ** (1.0 / 2.2)
+        # clip t_toe to avoid potential divide by zero
+        s_toe = contrast * px / py
+        t_toe = np.maximum(v / px, 0.0)
+        a_toe = s_toe / toe_power
+        toe = (py * (t_toe**toe_power) /
+               ((1.0 - a_toe) * (t_toe**toe_power) + a_toe))
+        # clip t_shoulder to avoid potential divide by zero (as above)
+        s_shoulder = contrast * (1.0 - px) / (1.0 - py)
+        t_shoulder = np.clip((1.0 - v) / (1.0 - px), a_min=0.0, a_max=1.0)
+        a_shoulder = s_shoulder / shoulder_power
+        shoulder = (1.0 - (1.0 - py) * (t_shoulder**shoulder_power) /
+                    ((1.0 - a_shoulder) * (t_shoulder**shoulder_power) +
+                     a_shoulder))
+
+        v = np.where(v <= px, toe, shoulder)
+        out_chunk = v @ mat_out.T if not is_grayscale else v
+        np.clip(out_chunk, 0.0, 1.0, out=out_chunk)
+        # this baked curve and outset have a gamma of 2.2
+        # since nip expects linear light a standard 2.2 power is applied to
+        # reverse this gamma
+        out[y:y + step] = np.power(out_chunk, 2.2)
     return out
 
 

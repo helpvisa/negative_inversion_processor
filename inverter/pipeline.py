@@ -41,7 +41,7 @@ from processing import (load_raw_image, save_image, rotate_image,
                         convert_to_grayscale_from_g, apply_addition,
                         apply_gain, apply_ffc)
 from custom_widgets import ColorPicker
-from colour_management import (aces_tonemap, linear_to_ACEScct,
+from colour_management import (aces_tonemap, agx_tonemap, linear_to_ACEScct,
                                acescct_to_linear, linear_to_sRGB,
                                convert_to_g22, apply_lut)
 from sidecars import update_sidecar, load_params_from_sidecar
@@ -334,7 +334,7 @@ class ProcessingPipeline(QObject):
                                    'root.slope', 'root.offset', 'root.power',
                                    'root.final_contrast', 'root.lut',
                                    'root.lut_name', 'root.lut_input_cs',
-                                   'root.lut_output_cs']
+                                   'root.lut_output_cs', 'root.tonemap_style']
                 if 'root.ffc_image' in changes or 'root.ffc_image' in type_changes:
                     print("ffc_image changed!", file=sys.stderr)
                     if self.edit_params.ffc_image:
@@ -551,7 +551,10 @@ class ProcessingPipeline(QObject):
             else:
                 self.final_preview = apply_gain(self.final_preview, exposure_gain)
             if ep.tonemap:
-                self.final_preview = aces_tonemap(self.final_preview)
+                if ep.tonemap_style == 'agx':
+                    self.final_preview = agx_tonemap(self.final_preview)
+                else:
+                    self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
                 # hardcode temporarily for testing
                 try:
@@ -662,7 +665,10 @@ class ProcessingPipeline(QObject):
             else:
                 working_image *= exposure_gain
             if ep.tonemap:
-                aces_tonemap(working_image, out=working_image)
+                if ep.tonemap_style == 'agx':
+                    agx_tonemap(working_image, out=working_image)
+                else:
+                    aces_tonemap(working_image, out=working_image)
             if ep.lut:
                 try:
                     lut_graded_image = apply_lut(working_image,
