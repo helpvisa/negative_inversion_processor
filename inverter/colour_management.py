@@ -17,7 +17,7 @@ import os
 import sys
 import numpy as np
 from functools import partial
-from processing import chunk_row_step
+from processing import chunk_row_step, convert_to_grayscale
 from helpers import float_dtype
 from global_vars import LUT_CACHE
 from scipy.ndimage import map_coordinates
@@ -61,6 +61,12 @@ AGX_MAT_OUT = np.array([
     [-0.14132975, 1.15782370, -0.01649393],
     [-0.14132975, -0.11060664, 1.25193640]
 ])
+# telecine matrices
+# pull transforms for BT.2020 and BT.709 from colour lib
+BT2020 = RGB_COLOURSPACES["ITU-R BT.2020"]
+BT709 = RGB_COLOURSPACES["ITU-R BT.709"]
+TELE_MAT_IN = BT709.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ
+TELE_MAT_OUT = BT2020.matrix_XYZ_to_RGB @ BT709.matrix_RGB_to_XYZ
 
 
 def get_supported_colour_profiles():
@@ -215,6 +221,48 @@ def agx_tonemap(image_data,
         # since nip expects linear light a standard 2.2 power is applied to
         # reverse this gamma
         out[y:y + step] = np.power(out_chunk, 2.2)
+    return out
+
+
+def telecine_tonemap(image_data,
+                     black_point: float = 0.015,
+                     white_point: float = 1.2,
+                     contrast: float = 0.6,
+                     out: np.ndarray = None):
+    working_dtype = float_dtype(image_data)
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
+    # is_grayscale = True
+    
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+
+    mat_in = TELE_MAT_IN.astype(working_dtype, copy=False)
+    mat_out = TELE_MAT_OUT.astype(working_dtype, copy=False)
+
+    # calc span, contrast, gamma
+    bp = working_dtype.type(black_point)
+    wp = working_dtype.type(white_point)
+    inv_span = working_dtype.type(1.0 / max(wp - bp, 1e-4))
+    c = working_dtype.type(np.clip(contrast, 0.0, 1.0))
+    inv_gamma = working_dtype.type(1.0 / 2.2)
+    gamma = working_dtype.type(2.2)
+
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        v = np.asarray(image_data[y:y + step], dtype=working_dtype)
+        if not is_grayscale:
+            v = v @ mat_in
+        # CRT video gamma application (raise mid-gray for contrast adjustment)
+        v = np.power(np.maximum(v, working_dtype.type(0.0)), inv_gamma)
+        # map black / white points to 0.0 and 1.0, respectively
+        t = np.clip((v - bp) * inv_span, working_dtype.type(0.0), working_dtype.type(1.0))
+        # bezier s-curve applied per-channel
+        s_curve = t * t * (working_dtype.type(3.0) - working_dtype.type(2.0) * t)
+        curved = t + c * (s_curve - t)
+        # re-linearize since nip expects linear light at output
+        linear = np.power(curved, gamma)
+        out_chunk = linear @ mat_out if not is_grayscale else linear
+        np.clip(out_chunk, working_dtype.type(0.0), working_dtype.type(1.0), out=out[y:y + step])
     return out
 
 

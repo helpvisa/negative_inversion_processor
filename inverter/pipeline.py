@@ -42,9 +42,9 @@ from processing import (load_raw_image, save_image, rotate_image,
                         apply_addition, apply_gain, apply_ffc, apply_contrast,
                         apply_saturation, sharpen_image)
 from custom_widgets import ColorPicker
-from colour_management import (aces_tonemap, agx_tonemap, linear_to_ACEScct,
-                               acescct_to_linear, linear_to_sRGB,
-                               convert_to_g22, apply_lut)
+from colour_management import (aces_tonemap, agx_tonemap, telecine_tonemap,
+                               linear_to_ACEScct, acescct_to_linear,
+                               linear_to_sRGB, convert_to_g22, apply_lut)
 from sidecars import update_sidecar, load_params_from_sidecar
 from global_vars import (PHOTO_INDEX,
                          DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
@@ -445,6 +445,8 @@ class ProcessingPipeline(QObject):
                 self.inv_inter = invert_to_density(self.pre_inv_inter)
                 # calculate percentiles
                 # reshape flattens height, width into 1D pixel array
+                # this should probably be a separate function called only
+                # when needed, not every loop through the pipeline
                 array_1d = self.inv_inter.reshape(-1, 3)
                 self.min_percentile = np.percentile(array_1d, 0.5, axis=0)
                 self.max_percentile = np.percentile(array_1d, 99.8, axis=0)
@@ -570,6 +572,8 @@ class ProcessingPipeline(QObject):
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
                     self.final_preview = agx_tonemap(self.final_preview)
+                elif ep.tonemap_style == 'tele':
+                    self.final_preview = telecine_tonemap(self.final_preview)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -692,6 +696,8 @@ class ProcessingPipeline(QObject):
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
                     agx_tonemap(working_image, out=working_image)
+                elif ep.tonemap_style == 'tele':
+                    telecine_tonemap(working_image, out=working_image)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

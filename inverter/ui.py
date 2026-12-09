@@ -370,6 +370,7 @@ class ToolPanel(QWidget):
         self.tonemap_combobox = QComboBox()
         self.tonemap_combobox.addItem("AgX (darktable)", userData="agx")
         self.tonemap_combobox.addItem("ACES", userData="aces")
+        self.tonemap_combobox.addItem("Telecine", userData="tele")
         self.tonemap_combobox.setCurrentIndex(0)
         self.lut_checkbox = QCheckBox("Apply LUT")
         tonemap_checkbox_layout.addWidget(self.tonemap_checkbox)
