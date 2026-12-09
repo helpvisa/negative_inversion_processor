@@ -47,8 +47,10 @@ ACES_MAT_OUT = np.array([
     [0.0047768, -0.0381346, 1.0333577]
 ])
 # and AgX inset / outset
-# determine programatically from darktable "blender-like" defaults
+# determined programatically from blender defaults
 # 'baked' here as two hard-coded matrices
+# also found in Google's Filament:
+# https://github.com/google/filament/blob/main/filament%2Fsrc%2FToneMapper.cpp
 AGX_MAT_IN = np.array([
     [0.85662717, 0.09512124, 0.04825161],
     [0.13731897, 0.76124200, 0.10143904],

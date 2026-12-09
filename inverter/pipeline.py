@@ -38,8 +38,9 @@ from processing import (load_raw_image, save_image, rotate_image,
                         white_balance, density_balance,
                         average_sample_point,
                         invert_to_density, to_density, density_to_luminance,
-                        convert_to_grayscale_from_g, apply_addition,
-                        apply_gain, apply_ffc, sharpen_image)
+                        convert_to_grayscale, convert_to_grayscale_from_g,
+                        apply_addition, apply_gain, apply_ffc, apply_contrast,
+                        apply_saturation, sharpen_image)
 from custom_widgets import ColorPicker
 from colour_management import (aces_tonemap, agx_tonemap, linear_to_ACEScct,
                                acescct_to_linear, linear_to_sRGB,
@@ -329,13 +330,13 @@ class ProcessingPipeline(QObject):
                 grade_changes = ['root.red_gain', 'root.green_gain',
                                  'root.blue_gain', 'root.wb_red',
                                  'root.wb_green', 'root.wb_blue',
-                                 'root.bpc']
+                                 'root.bpc', 'root.in_saturation']
                 tonemap_changes = ['root.final_exposure', 'root.tonemap',
                                    'root.slope', 'root.offset', 'root.power',
                                    'root.sharpening', 'root.final_contrast',
                                    'root.lut', 'root.lut_name',
                                    'root.lut_input_cs', 'root.lut_output_cs',
-                                   'root.tonemap_style']
+                                   'root.tonemap_style', 'root.out_saturation']
                 if 'root.ffc_image' in changes or 'root.ffc_image' in type_changes:
                     print("ffc_image changed!", file=sys.stderr)
                     if self.edit_params.ffc_image:
@@ -504,6 +505,9 @@ class ProcessingPipeline(QObject):
             self.grade_gain_inter = self.ratio_inter.copy()
             # first apply grade
             if not ep.bw_mode:
+                # apply saturation BEFORE gain/offset
+                self.grade_inter = apply_saturation(self.grade_inter,
+                                                    ep.in_saturation)
                 # gain
                 gain_tuple = (ep.red_gain, ep.green_gain, ep.blue_gain)
                 self.grade_inter = apply_gain(self.grade_inter, gain_tuple)
@@ -546,9 +550,9 @@ class ProcessingPipeline(QObject):
             self.final_preview = sharpen_image(self.final_preview,
                                                amount=ep.sharpening,
                                                scale=current_render_scale)
-            print(ep.sharpening, file=sys.stderr)
             self.final_preview = acescct_to_linear(self.final_preview)
-            self.final_preview = np.pow(self.final_preview, ep.final_contrast)
+            self.final_preview = apply_contrast(self.final_preview,
+                                                ep.final_contrast)
             # apply final makeup gain
             # we first convert exposure from stops -> gain
             exposure_gain = math.pow(2, ep.final_exposure)
@@ -559,6 +563,10 @@ class ProcessingPipeline(QObject):
                 self.final_preview = apply_gain(self.final_preview, exposure_tuple)
             else:
                 self.final_preview = apply_gain(self.final_preview, exposure_gain)
+            # apply saturation immediately before tonemapping
+            # this *should* preserve black levels a little more nicely
+            self.final_preview = apply_saturation(self.final_preview,
+                                                  ep.out_saturation)
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
                     self.final_preview = agx_tonemap(self.final_preview)
@@ -647,6 +655,8 @@ class ProcessingPipeline(QObject):
                 to_density(working_image, out=working_image)
             # grade
             if not ep.bw_mode:
+                apply_saturation(working_image, ep.in_saturation,
+                                 out=working_image)
                 gain_tuple = (ep.red_gain, ep.green_gain, ep.blue_gain)
                 apply_gain(working_image, gain_tuple, out=working_image)
                 add_tuple = (ep.wb_red, ep.wb_green, ep.wb_blue)
@@ -666,7 +676,8 @@ class ProcessingPipeline(QObject):
             sharpen_image(working_image, amount=ep.sharpening,
                           out=working_image)
             acescct_to_linear(working_image, out=working_image)
-            np.pow(working_image, ep.final_contrast, out=working_image)
+            apply_contrast(working_image, ep.final_contrast,
+                           out=working_image)
             # apply final makeup gain
             exposure_gain = math.pow(2, ep.final_exposure)
             if not ep.bw_mode:
@@ -676,6 +687,8 @@ class ProcessingPipeline(QObject):
                 apply_gain(working_image, exposure_tuple, out=working_image)
             else:
                 working_image *= exposure_gain
+            apply_saturation(working_image, ep.out_saturation,
+                             out=working_image)
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
                     agx_tonemap(working_image, out=working_image)
@@ -813,6 +826,12 @@ class ProcessingPipeline(QObject):
             thread.signals.error.connect(error_func)
             thread.signals.finished.connect(self.threadpool.remove_thread)
             self.threadpool.start(thread)
+
+    @Slot()
+    def get_suggested_offset(self):
+        # use grade inter (pre-tonemapping) to calculate
+        luminance = convert_to_grayscale(self.grade_inter)
+        return np.exp(np.mean(np.log(luminance)))
 
     @Slot()
     def pick_color_from_image(self, point_x, point_y,

@@ -448,6 +448,8 @@ def density_to_luminance(image_data, scale=0.01, out: np.ndarray = None):
 
 
 def convert_to_grayscale(image_data, colourspace_weights = REC2020_WEIGHTS):
+    if image_data.ndim < 3 or image_data.shape[-1] == 1:
+        return image_data
     working_weights = np.asarray(colourspace_weights,
                                  dtype=float_dtype(image_data))
     return np.dot(image_data, working_weights)
@@ -631,6 +633,12 @@ def sharpen_image(image_data: np.ndarray,
 
     Scale is used to scale coarse_radius up/down with preview pipeline.
     """
+    if amount == 0.0:
+        if out is not None and out is not image_data:
+            np.copyto(out, image_data)
+            return out
+        return image_data
+
     working_dtype = float_dtype(image_data)
     if out is None:
         out = np.empty(image_data.shape, dtype=working_dtype)
@@ -667,6 +675,64 @@ def sharpen_image(image_data: np.ndarray,
             out[y:y + step] = image_data[y:y + step] * gain
         else:
             out[y:y + step] = image_data[y:y + step] * gain[..., np.newaxis]
+    return out
+
+
+def apply_contrast(image_data: np.ndarray,
+                   contrast: float = 1.0,
+                   pivot: float = 0.18,
+                   out: np.ndarray = None) -> np.ndarray:
+    if contrast == 1.0:
+        if out is not None and out is not image_data:
+            np.copyto(out, image_data)
+            return out
+        return image_data
+
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+
+    pivot_scale = working_dtype.type(pivot**(1.0 - contrast))
+
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        chunk = image_data[y:y + step]
+        sl = out[y:y + step]
+        np.pow(chunk, working_dtype.type(contrast), out=sl)
+        sl *= pivot_scale
+    return out
+
+
+def apply_saturation(image_data: np.ndarray,
+                     saturation: float = 1.0,
+                     out: np.ndarray = None) -> np.ndarray:
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
+    if is_grayscale or saturation == 1.0:
+        if out is not None and out is not image_data:
+            np.copyto(out, image_data)
+            return out
+        return image_data
+
+    working_dtype = float_dtype(image_data)
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+
+    weights = np.asarray(REC2020_WEIGHTS, dtype=working_dtype)
+    sat = working_dtype.type(saturation)
+    # saturation = difference from luminance
+    # hence: r = lum + sat * (r - lum), and so on for the other channels
+    # luminance and saturation calc can be combined into 3x3 matrix
+    luminance_matrix = np.broadcast_to(weights, (3, 3))
+    identity_matrix = np.eye(3, dtype=working_dtype)  # represent r, g, b
+    saturation_matrix_t = ((working_dtype.type(1.0) - sat) * luminance_matrix +
+                           sat * identity_matrix).T
+    
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        sl = out[y:y + step]
+        np.matmul(image_data[y:y + step], saturation_matrix_t, out=sl)
+        # clip out-of-gamut negative values
+        np.maximum(sl, working_dtype.type(1e-10), out=sl)
     return out
 
 

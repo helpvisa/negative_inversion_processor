@@ -82,6 +82,8 @@ class EditParams:
     tonemap: bool = False
     tonemap_style: str = "agx"
     sharpening: float = 0.0
+    in_saturation: float = 1.0
+    out_saturation: float = 1.0
     
 
     def copy(self) -> "EditParams":

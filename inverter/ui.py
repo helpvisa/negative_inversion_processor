@@ -31,8 +31,10 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget,
                                QCheckBox, QGroupBox, QScrollArea, QComboBox,
                                QSizePolicy, QListWidget, QAbstractItemView,
                                QMessageBox, QMenu)
+from colour import cctf_encoding
 from custom_widgets import ImageView, LabeledSlider, ColorPicker
-from colour_management import linear_to_sRGB, get_supported_colour_profiles
+from colour_management import (linear_to_sRGB, get_supported_colour_profiles,
+                               linear_to_ACEScct)
 from edit_params import EditParams, Stage
 from pipeline import ProcessingPipeline
 from processing import estimate_inversion_ratios
@@ -280,6 +282,14 @@ class ToolPanel(QWidget):
         # --- user grading
         custom_grading_groupbox = QGroupBox("Grading")
         custom_grading_layout = QVBoxLayout()
+        extra_grade_layout = QHBoxLayout()
+        self.in_saturation_slider = LabeledSlider("In Saturation",
+                                                  0.0, 2.0, 1.0, 500)
+        self.bpc_slider = LabeledSlider("Black Point",
+                                        0.0, 0.1, 0.0, 50000,
+                                        "#111111")
+        extra_grade_layout.addWidget(self.in_saturation_slider)
+        extra_grade_layout.addWidget(self.bpc_slider)
         grading_gain_layout = QHBoxLayout()
         self.red_gain_slider = LabeledSlider("R Gain",
                                              0.0, 2.0, 1.0, 1000,
@@ -308,26 +318,26 @@ class ToolPanel(QWidget):
         grading_tune_layout.addWidget(self.red_tune_slider)
         self.grading_wb_picker = ColorPicker("Pick White Balance", Stage.GAIN_GRADE,
                                              hide_value=True)
-        self.bpc_slider = LabeledSlider("Black Point Compensation",
-                                        0.0, 0.1, 0.0, 50000,
-                                        "#111111")
+        custom_grading_layout.addLayout(extra_grade_layout)
         custom_grading_layout.addLayout(grading_gain_layout)
         custom_grading_layout.addLayout(grading_tune_layout)
         custom_grading_layout.addWidget(self.grading_wb_picker)
-        custom_grading_layout.addWidget(self.bpc_slider)
         custom_grading_groupbox.setLayout(custom_grading_layout)
-        self.tools.extend([self.red_gain_slider,
+        self.tools.extend([self.in_saturation_slider,
+                           self.bpc_slider,
+                           self.red_gain_slider,
                            self.green_gain_slider,
                            self.blue_gain_slider,
                            self.red_tune_slider,
                            self.green_tune_slider,
                            self.blue_tune_slider,
-                           self.grading_wb_picker,
-                           self.bpc_slider])
+                           self.grading_wb_picker])
         # --- tonemapping and final output
         tonemap_groupbox = QGroupBox("Tonemapping and Output")
         tonemap_layout = QVBoxLayout()
         cdl_layout = QHBoxLayout()
+        look_tweak_layout = QHBoxLayout()
+        final_adjustments_layout = QHBoxLayout()
         tonemap_checkbox_layout = QHBoxLayout()
         lut_label_layout = QHBoxLayout()
         lut_layout = QHBoxLayout()
@@ -343,13 +353,19 @@ class ToolPanel(QWidget):
         cdl_layout.addWidget(self.slope_slider)
         cdl_layout.addWidget(self.offset_slider)
         cdl_layout.addWidget(self.power_slider)
+        self.out_saturation_slider = LabeledSlider("Out Saturation",
+                                                   0.0, 2.0, 1.0, 500)
         self.sharpening_slider = LabeledSlider("Sharpening",
                                                0.0, 2.0, 0.0, 500)
+        look_tweak_layout.addWidget(self.out_saturation_slider)
+        look_tweak_layout.addWidget(self.sharpening_slider)
         self.final_contrast_slider = LabeledSlider("Final Contrast",
                                                    0.1, 4.0, 1.0, 500,
                                                    "#ffffff")
         self.exposure_slider = LabeledSlider("Exposure (Stops)",
                                              -10.0, 10.0, 0.0, 400)
+        final_adjustments_layout.addWidget(self.final_contrast_slider)
+        final_adjustments_layout.addWidget(self.exposure_slider)
         self.tonemap_checkbox = QCheckBox("Apply Tonemapping")
         self.tonemap_combobox = QComboBox()
         self.tonemap_combobox.addItem("AgX (darktable)", userData="agx")
@@ -380,9 +396,8 @@ class ToolPanel(QWidget):
         lut_selection_layout.addWidget(self.lut_selection_label)
         lut_selection_layout.addWidget(self.lut_selection_button)
         tonemap_layout.addLayout(cdl_layout)
-        tonemap_layout.addWidget(self.sharpening_slider)
-        tonemap_layout.addWidget(self.final_contrast_slider)
-        tonemap_layout.addWidget(self.exposure_slider)
+        tonemap_layout.addLayout(look_tweak_layout)
+        tonemap_layout.addLayout(final_adjustments_layout)
         tonemap_layout.addLayout(tonemap_checkbox_layout)
         tonemap_layout.addWidget(self.lut_checkbox)
         tonemap_layout.addLayout(lut_label_layout)
@@ -392,6 +407,7 @@ class ToolPanel(QWidget):
         self.tools.extend([self.slope_slider,
                            self.offset_slider,
                            self.power_slider,
+                           self.out_saturation_slider,
                            self.sharpening_slider,
                            self.final_contrast_slider,
                            self.exposure_slider,
@@ -477,6 +493,11 @@ class EditingDisplay(QWidget):
         QShortcut("Ctrl+Shift+V", self, activated=self.paste_parameters_to_entire_index)
         QShortcut("Ctrl+Return", self, activated=self.open_save_dialog)
         QShortcut("Ctrl+Shift+Return", self, activated=self.open_batch_export_dialog)
+        # automation shortcuts
+        # set ratios automatically
+        QShortcut("Ctrl+E", self, activated=self.estimate_ratios)
+        # set offset density automatically
+        QShortcut("Ctrl+D", self, activated=self.automate_offset)
 
         # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")
@@ -702,6 +723,17 @@ class EditingDisplay(QWidget):
             tp.red_ratio_slider.setValue(red_ratio)
             tp.blue_ratio_slider.setValue(blue_ratio)
             tp.pivot_slider.setValue(PIPELINE.min_percentile[1])
+
+    def automate_offset(self):
+        tp = self.tool_panel
+        # 0.14 is slightly below middle gray but subjectively looks better :)
+        middle_gray = cctf_encoding(0.14, function='ACEScct')
+        median = cctf_encoding(PIPELINE.get_suggested_offset(),
+                               function='ACEScct')
+        difference = middle_gray - median
+        tp.offset_slider.setValue(difference)
+        tp.offset_slider.valueChanged.emit(difference)
+        self.push_message("Automatically set offset to middle gray.")
            
     def copy_parameters(self):
         global CLIPBOARD
@@ -790,6 +822,8 @@ class EditingDisplay(QWidget):
         ep.slope = tp.slope_slider.value()
         ep.offset = tp.offset_slider.value()
         ep.power = tp.power_slider.value()
+        ep.in_saturation = tp.in_saturation_slider.value()
+        ep.out_saturation = tp.out_saturation_slider.value()
         ep.sharpening = tp.sharpening_slider.value()
         ep.lut = tp.lut_checkbox.isChecked()
         ep.lut_name = tp.lut_selection_label.text()
@@ -849,6 +883,8 @@ class EditingDisplay(QWidget):
         tp.slope_slider.setValue(ep.slope)
         tp.offset_slider.setValue(ep.offset)
         tp.power_slider.setValue(ep.power)
+        tp.in_saturation_slider.setValue(ep.in_saturation)
+        tp.out_saturation_slider.setValue(ep.out_saturation)
         tp.sharpening_slider.setValue(ep.sharpening)
         tp.lut_checkbox.setChecked(ep.lut)
         tp.lut_selection_label.setText(ep.lut_name)

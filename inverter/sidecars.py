@@ -58,6 +58,8 @@ def update_sidecar(filepath):
             "slope": ep.slope,
             "offset": ep.offset,
             "power": ep.power,
+            "in_saturation": ep.in_saturation,
+            "out_saturation": ep.out_saturation,
             "sharpening": ep.sharpening,
             "final_contrast": ep.final_contrast,
             "final_exposure": ep.final_exposure,
