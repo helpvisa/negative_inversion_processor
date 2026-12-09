@@ -64,9 +64,9 @@ AGX_MAT_OUT = np.array([
 # telecine matrices
 # pull transforms for BT.2020 and BT.709 from colour lib
 BT2020 = RGB_COLOURSPACES["ITU-R BT.2020"]
-BT709 = RGB_COLOURSPACES["ITU-R BT.709"]
-TELE_MAT_IN = (BT709.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
-TELE_MAT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT709.matrix_RGB_to_XYZ).T
+BT601 = RGB_COLOURSPACES["SMPTE C"]  # NTSC
+TELE_MAT_IN = (BT601.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
+TELE_MAT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT601.matrix_RGB_to_XYZ).T
 
 
 def get_supported_colour_profiles():
