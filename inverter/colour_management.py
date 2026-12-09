@@ -65,8 +65,8 @@ AGX_MAT_OUT = np.array([
 # pull transforms for BT.2020 and BT.709 from colour lib
 BT2020 = RGB_COLOURSPACES["ITU-R BT.2020"]
 BT709 = RGB_COLOURSPACES["ITU-R BT.709"]
-TELE_MAT_IN = BT709.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ
-TELE_MAT_OUT = BT2020.matrix_XYZ_to_RGB @ BT709.matrix_RGB_to_XYZ
+TELE_MAT_IN = (BT709.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
+TELE_MAT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT709.matrix_RGB_to_XYZ).T
 
 
 def get_supported_colour_profiles():
@@ -226,7 +226,7 @@ def agx_tonemap(image_data,
 
 def telecine_tonemap(image_data,
                      black_point: float = 0.015,
-                     white_point: float = 1.2,
+                     white_point: float = 1.08,
                      contrast: float = 0.6,
                      out: np.ndarray = None):
     working_dtype = float_dtype(image_data)
