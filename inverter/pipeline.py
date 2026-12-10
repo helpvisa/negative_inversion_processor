@@ -580,6 +580,8 @@ class ProcessingPipeline(QObject):
                                                           compression_weights=SMPTE_C_WEIGHTS)
                 elif ep.tonemap_style == 'standard':
                     self.final_preview = telecine_tonemap(self.final_preview,
+                                                          gamut_threshold=0.72,
+                                                          gamut_limit=0.95,
                                                           skip_primary_transform=True)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
@@ -712,6 +714,8 @@ class ProcessingPipeline(QObject):
                 elif ep.tonemap_style == 'standard':
                     telecine_tonemap(working_image,
                                      skip_primary_transform=True,
+                                     gamut_threshold=0.72,
+                                     gamut_limit=0.95,
                                      out=working_image)
                 else:
                     aces_tonemap(working_image, out=working_image)
