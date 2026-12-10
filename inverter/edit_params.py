@@ -78,7 +78,7 @@ class EditParams:
     lut: bool = False
     lut_name: str = None
     lut_input_cs: str = "DaVinci Wide Gamut"
-    lut_output_cs: str = "Gamma 2.2 Encoded Rec.709"
+    lut_output_cs: str = "ITU-R BT.709"
     tonemap: bool = False
     tonemap_style: str = "agx"
     sharpening: float = 0.0

@@ -342,13 +342,13 @@ class ToolPanel(QWidget):
         lut_label_layout = QHBoxLayout()
         lut_layout = QHBoxLayout()
         self.slope_slider = LabeledSlider("Slope",
-                                          0.5, 2.0, 1.0, 500,
+                                          0.2, 2.0, 1.0, 2000,
                                           "#ababab")
         self.offset_slider = LabeledSlider("Offset",
-                                           -1.0, 1.0, 0.0, 500,
+                                           -1.0, 1.0, 0.0, 2000,
                                            "#000000")
         self.power_slider = LabeledSlider("Power",
-                                          0.2, 2.0, 1.0, 500,
+                                          0.1, 2.0, 1.0, 2000,
                                           "#efefef")
         cdl_layout.addWidget(self.slope_slider)
         cdl_layout.addWidget(self.offset_slider)
@@ -360,7 +360,7 @@ class ToolPanel(QWidget):
         look_tweak_layout.addWidget(self.out_saturation_slider)
         look_tweak_layout.addWidget(self.sharpening_slider)
         self.final_contrast_slider = LabeledSlider("Final Contrast",
-                                                   0.1, 4.0, 1.0, 500,
+                                                   0.1, 5.0, 1.0, 500,
                                                    "#ffffff")
         self.exposure_slider = LabeledSlider("Exposure (Stops)",
                                              -10.0, 10.0, 0.0, 400)
@@ -667,29 +667,29 @@ class EditingDisplay(QWidget):
             self.current_slider_target.untarget()
         self.current_slider_target = None
 
-    def decrease_target(self):
+    def decrease_target(self, steps: float = 1):
         if self.current_slider_target:
-            self.current_slider_target.decreaseValSteps(1)
+            self.current_slider_target.decreaseValSteps(steps)
 
     def reset_target(self):
         if self.current_slider_target:
             self.current_slider_target.resetToDefault()
 
-    def increase_target(self):
+    def increase_target(self, steps: float = 1):
         if self.current_slider_target:
-            self.current_slider_target.increaseValSteps(1)
+            self.current_slider_target.increaseValSteps(steps)
 
-    def decrease_any_slider(self, slider):
+    def decrease_any_slider(self, slider, steps: float = 1):
         if slider.isEnabled():
-            slider.decreaseValSteps(1)
+            slider.decreaseValSteps(steps)
 
     def reset_any_slider(self, slider):
         if slider.isEnabled():
             slider.resetToDefault()
 
-    def increase_any_slider(self, slider):
+    def increase_any_slider(self, slider, steps: float = 1):
         if slider.isEnabled():
-            slider.increaseValSteps(1)
+            slider.increaseValSteps(steps)
 
     def toggle_any_checkbox(self, checkbox):
         if checkbox.isEnabled():

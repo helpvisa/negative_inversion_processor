@@ -64,7 +64,7 @@ AGX_MAT_OUT = np.array([
 # telecine matrices
 # pull transforms for BT.2020 and BT.709 from colour lib
 BT2020 = RGB_COLOURSPACES["ITU-R BT.2020"]
-BT601 = RGB_COLOURSPACES["SMPTE C"]  # NTSC
+BT601 = RGB_COLOURSPACES["SMPTE C"]
 TELE_MAT_IN = (BT601.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
 TELE_MAT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT601.matrix_RGB_to_XYZ).T
 
@@ -144,7 +144,6 @@ def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
     
     # linear rec.2020 -> aces matrix
     mat_in = ACES_MAT_IN.astype(working_dtype, copy=False)
-
     # aces -> linear rec.2020 matrix
     mat_out = ACES_MAT_OUT.astype(working_dtype, copy=False)
 
@@ -156,6 +155,8 @@ def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
         # skip if image is grayscale (only 1 dimension)
         if not is_grayscale:
             v = v @ mat_in.T
+        # slightly lift midtones, to account for steep toe
+        np.power(v, working_dtype.type(0.8), out=v)
         a = v * (v + 0.0245786) - (0.000090537 * toe)
         b = v * (0.983729 * v + 0.4329510) + 0.238081
         np.divide(a, b, out=a)
@@ -170,8 +171,8 @@ def agx_tonemap(image_data,
                 black_ev: float = -10.0,
                 white_ev: float = 6.5,
                 contrast: float = 3.0,
-                toe_power: float = 1.5,
-                shoulder_power: float = 3.3,
+                toe_power: float = 2.4,
+                shoulder_power: float = 1.8,
                 out: np.ndarray = None):
     """
     AgX-style tonemapper inspired by the version found in darktable.
@@ -224,10 +225,43 @@ def agx_tonemap(image_data,
     return out
 
 
+def telecine_gamut_compression(image_data,
+                               threshold: float = 0.85,
+                               limit: float = 1.00):
+    """
+    Smoothly compress hugely out-of-gamut colours when moving from
+    Rec.2020 to Rec.709 primaries, primarily for vintage telecine-style
+    tonemapping below.
+
+    Setting limit above 1.0 allows some gamut hard-clipping.
+    """
+    working_dtype = float_dtype(image_data)
+    # don't bother with range slicing, since intention is to call this
+    # func from within the existing sliced ranges of the telecine tonemapper
+    achrom = np.max(image_data, axis=-1, keepdims=True)
+    # avoid div by zero
+    safe_achrom = np.maximum(achrom, working_dtype.type(1e-6))
+    # distance from achromatic peak
+    # anything >1 is out of gamut
+    distance = (achrom - image_data) / safe_achrom
+    # apply roll-off to any distance above threshold
+    t = working_dtype.type(threshold)
+    l = working_dtype.type(limit)
+    span = l - t
+    excess = distance - t
+    compressed_distance = np.where(distance > t,
+                                   t + span * (excess /
+                                               (excess + span *
+                                                (span / (working_dtype.type(1.0) - t)))),
+                                   distance)
+    return np.maximum(achrom - compressed_distance * safe_achrom,
+                      working_dtype.type(1e-6))
+
+
 def telecine_tonemap(image_data,
-                     black_point: float = 0.015,
-                     white_point: float = 1.08,
-                     contrast: float = 0.6,
+                     knee_start: float = 0.350,
+                     white_point: float = 8.0,
+                     black_lift: float = 0.004,
                      out: np.ndarray = None):
     working_dtype = float_dtype(image_data)
     is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
@@ -239,30 +273,44 @@ def telecine_tonemap(image_data,
     mat_in = TELE_MAT_IN.astype(working_dtype, copy=False)
     mat_out = TELE_MAT_OUT.astype(working_dtype, copy=False)
 
-    # calc span, contrast, gamma
-    bp = working_dtype.type(black_point)
-    wp = working_dtype.type(white_point)
-    inv_span = working_dtype.type(1.0 / max(wp - bp, 1e-4))
-    c = working_dtype.type(np.clip(contrast, 0.0, 1.0))
-    inv_gamma = working_dtype.type(1.0 / 2.2)
-    gamma = working_dtype.type(2.2)
-
+    
+    w = working_dtype.type(white_point)
+    k = working_dtype.type(knee_start)
+    b = working_dtype.type(black_lift)
+    c_max = working_dtype.type(1.0)
+    c_min = working_dtype.type(0.0)
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
         if not is_grayscale:
             v = v @ mat_in
-        # CRT video gamma application (raise mid-gray for contrast adjustment)
-        v = np.power(np.maximum(v, working_dtype.type(0.0)), inv_gamma)
-        # map black / white points to 0.0 and 1.0, respectively
-        t = np.clip((v - bp) * inv_span, working_dtype.type(0.0), working_dtype.type(1.0))
-        # bezier s-curve applied per-channel
-        s_curve = t * t * (working_dtype.type(3.0) - working_dtype.type(2.0) * t)
-        curved = t + c * (s_curve - t)
-        # re-linearize since nip expects linear light at output
-        linear = np.power(curved, gamma)
-        out_chunk = linear @ mat_out if not is_grayscale else linear
-        np.clip(out_chunk, working_dtype.type(0.0), working_dtype.type(1.0), out=out[y:y + step])
+            # compress out-of-gamut values
+            v = telecine_gamut_compression(v)
+        # apply soft compression above a knee
+        above_knee = v > k
+        compressed = np.copy(v)
+        vk = v[above_knee] - k
+        # shoulder [k, white_point] toward 1.0
+        span = c_max - k
+        wk = w - k
+        compressed[above_knee] = k + span * (vk / (vk + span * (wk / (wk - span))))
+        # slightly lift midtones, accounts for darkening by transfer function
+        out_chunk = np.power(np.clip(compressed,
+                                     a_min=c_min,
+                                     a_max=c_max), working_dtype.type(0.88))
+        # apply CRT opto-electric transfer function
+        out_chunk = models.oetf_BT601(out_chunk)
+        # apply black lift
+        out_chunk = out_chunk * (c_max - b) + b
+        # return to display-linear signal
+        out_chunk = models.eotf_BT1886(out_chunk)
+        # convert back to rec. 2020
+        if not is_grayscale:
+            out_chunk = out_chunk @ mat_out
+        np.clip(out_chunk,
+                a_min=c_min,
+                a_max=c_max,
+                out=out[y:y + step])
     return out
 
 
