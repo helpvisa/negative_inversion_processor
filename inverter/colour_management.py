@@ -259,6 +259,7 @@ def telecine_gamut_compression(image_data,
 
 
 def telecine_tonemap(image_data,
+                     skip_primary_transform: bool = False,
                      knee_start: float = 0.350,
                      white_point: float = 8.0,
                      black_lift: float = 0.004,
@@ -282,7 +283,7 @@ def telecine_tonemap(image_data,
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
-        if not is_grayscale:
+        if not is_grayscale and not skip_primary_transform:
             v = v @ mat_in
             # compress out-of-gamut values
             v = telecine_gamut_compression(v)
@@ -305,7 +306,7 @@ def telecine_tonemap(image_data,
         # return to display-linear signal
         out_chunk = models.eotf_BT1886(out_chunk)
         # convert back to rec. 2020
-        if not is_grayscale:
+        if not is_grayscale and not skip_primary_transform:
             out_chunk = out_chunk @ mat_out
         np.clip(out_chunk,
                 a_min=c_min,

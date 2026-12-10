@@ -574,6 +574,9 @@ class ProcessingPipeline(QObject):
                     self.final_preview = agx_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'tele':
                     self.final_preview = telecine_tonemap(self.final_preview)
+                elif ep.tonemap_style == 'standard':
+                    self.final_preview = telecine_tonemap(self.final_preview,
+                                                          skip_primary_transform=True)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -698,6 +701,9 @@ class ProcessingPipeline(QObject):
                     agx_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'tele':
                     telecine_tonemap(working_image, out=working_image)
+                elif ep.tonemap_style == 'standard':
+                    telecine_tonemap(working_image, skip_primary_transform=True,
+                                     out=working_image)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:
