@@ -48,7 +48,8 @@ from colour_management import (aces_tonemap, agx_tonemap, telecine_tonemap,
 from sidecars import update_sidecar, load_params_from_sidecar
 from global_vars import (PHOTO_INDEX,
                          DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
-                         MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE)
+                         MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE,
+                         SMPTE_C_WEIGHTS)
 from helpers import get_resource_path, build_mips
 
 
@@ -573,7 +574,10 @@ class ProcessingPipeline(QObject):
                 if ep.tonemap_style == 'agx':
                     self.final_preview = agx_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'tele':
-                    self.final_preview = telecine_tonemap(self.final_preview)
+                    self.final_preview = telecine_tonemap(self.final_preview,
+                                                          gamut_threshold=0.35,
+                                                          gamut_limit=1.15,
+                                                          compression_weights=SMPTE_C_WEIGHTS)
                 elif ep.tonemap_style == 'standard':
                     self.final_preview = telecine_tonemap(self.final_preview,
                                                           skip_primary_transform=True)
@@ -700,9 +704,14 @@ class ProcessingPipeline(QObject):
                 if ep.tonemap_style == 'agx':
                     agx_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'tele':
-                    telecine_tonemap(working_image, out=working_image)
+                    telecine_tonemap(working_image,
+                                     compression_weights=SMPTE_C_WEIGHTS,
+                                     gamut_threshold=0.35,
+                                     gamut_limit=1.15,
+                                     out=working_image)
                 elif ep.tonemap_style == 'standard':
-                    telecine_tonemap(working_image, skip_primary_transform=True,
+                    telecine_tonemap(working_image,
+                                     skip_primary_transform=True,
                                      out=working_image)
                 else:
                     aces_tonemap(working_image, out=working_image)

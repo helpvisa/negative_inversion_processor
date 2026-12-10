@@ -19,7 +19,7 @@ import numpy as np
 from functools import partial
 from processing import chunk_row_step, convert_to_grayscale
 from helpers import float_dtype
-from global_vars import LUT_CACHE
+from global_vars import LUT_CACHE, REC2020_WEIGHTS
 from scipy.ndimage import map_coordinates
 from colour import (matrix_RGB_to_RGB, RGB_COLOURSPACES,
                     cctf_encoding, cctf_decoding,
@@ -226,8 +226,9 @@ def agx_tonemap(image_data,
 
 
 def telecine_gamut_compression(image_data,
-                               threshold: float = 0.85,
-                               limit: float = 1.00):
+                               threshold: float = 0.55,
+                               limit: float = 1.00,
+                               weights = REC2020_WEIGHTS):
     """
     Smoothly compress hugely out-of-gamut colours when moving from
     Rec.2020 to Rec.709 primaries, primarily for vintage telecine-style
@@ -238,7 +239,8 @@ def telecine_gamut_compression(image_data,
     working_dtype = float_dtype(image_data)
     # don't bother with range slicing, since intention is to call this
     # func from within the existing sliced ranges of the telecine tonemapper
-    achrom = np.max(image_data, axis=-1, keepdims=True)
+    # achrom = np.max(image_data, axis=-1, keepdims=True)
+    achrom = np.sum(image_data * weights, axis=-1, keepdims=True)
     # avoid div by zero
     safe_achrom = np.maximum(achrom, working_dtype.type(1e-6))
     # distance from achromatic peak
@@ -263,6 +265,9 @@ def telecine_tonemap(image_data,
                      knee_start: float = 0.350,
                      white_point: float = 8.0,
                      black_lift: float = 0.004,
+                     gamut_threshold: float = 0.55,
+                     gamut_limit: float = 1.00,
+                     compression_weights = REC2020_WEIGHTS,
                      out: np.ndarray = None):
     working_dtype = float_dtype(image_data)
     is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
@@ -283,10 +288,14 @@ def telecine_tonemap(image_data,
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
-        if not is_grayscale and not skip_primary_transform:
-            v = v @ mat_in
+        if not is_grayscale:
+            if not skip_primary_transform:
+                v = v @ mat_in
             # compress out-of-gamut values
-            v = telecine_gamut_compression(v)
+            v = telecine_gamut_compression(v,
+                                           threshold=gamut_threshold,
+                                           limit=gamut_limit,
+                                           weights=compression_weights)
         # apply soft compression above a knee
         above_knee = v > k
         compressed = np.copy(v)

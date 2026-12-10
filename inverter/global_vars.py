@@ -19,6 +19,8 @@ GLOBAL_FLAGS = {
 }
 
 REC2020_WEIGHTS = [0.2627, 0.6780, 0.0593]
+SMPTE_C_WEIGHTS = [0.2124, 0.7011, 0.0866]
+
 SAVE_FORMATS = [
     {'data': "u8", 'display': "TIFF (8-bit integer)"},
     {'data': "u16", 'display': "TIFF (16-bit integer)"},
