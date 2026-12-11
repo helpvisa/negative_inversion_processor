@@ -42,7 +42,8 @@ from processing import (load_raw_image, save_image, rotate_image,
                         apply_addition, apply_gain, apply_ffc, apply_contrast,
                         apply_saturation, sharpen_image)
 from custom_widgets import ColorPicker
-from colour_management import (aces_tonemap, agx_tonemap, telecine_tonemap,
+from colour_management import (aces_tonemap, agx_tonemap,
+                               telecine_tonemap, standard_tonemap,
                                linear_to_ACEScct, acescct_to_linear,
                                linear_to_sRGB, convert_to_g22, apply_lut)
 from sidecars import update_sidecar, load_params_from_sidecar
@@ -575,14 +576,18 @@ class ProcessingPipeline(QObject):
                     self.final_preview = agx_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'tele':
                     self.final_preview = telecine_tonemap(self.final_preview,
+                                                          knee_start=0.5,
                                                           gamut_threshold=0.35,
-                                                          gamut_limit=1.15,
+                                                          gamut_limit=1.1,
                                                           compression_weights=SMPTE_C_WEIGHTS)
-                elif ep.tonemap_style == 'standard':
-                    self.final_preview = telecine_tonemap(self.final_preview,
-                                                          gamut_threshold=0.72,
-                                                          gamut_limit=0.95,
-                                                          skip_primary_transform=True)
+                elif ep.tonemap_style == 'noritsu':
+                    self.final_preview = standard_tonemap(self.final_preview)
+                elif ep.tonemap_style == 'frontier':
+                    self.final_preview = standard_tonemap(self.final_preview,
+                                                          channel_weight=1.0,
+                                                          gamma=1.35,
+                                                          shoulder=1.25,
+                                                          black_lift=0.0)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -707,16 +712,20 @@ class ProcessingPipeline(QObject):
                     agx_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'tele':
                     telecine_tonemap(working_image,
-                                     compression_weights=SMPTE_C_WEIGHTS,
+                                     knee_start=0.5,
                                      gamut_threshold=0.35,
-                                     gamut_limit=1.15,
+                                     gamut_limit=1.1,
+                                     compression_weights=SMPTE_C_WEIGHTS,
                                      out=working_image)
-                elif ep.tonemap_style == 'standard':
-                    telecine_tonemap(working_image,
-                                     skip_primary_transform=True,
-                                     gamut_threshold=0.72,
-                                     gamut_limit=0.95,
-                                     out=working_image)
+                elif ep.tonemap_style == 'noritsu':
+                    standard_tonemap(working_image, out=working_image)
+                elif ep.tonemap_style == 'frontier':
+                    standard_tonemap(working_image,
+                                     out=working_image,
+                                     channel_weight=1.0,
+                                     gamma=1.35,
+                                     shoulder=1.25,
+                                     black_lift=0.0)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

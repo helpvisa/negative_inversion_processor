@@ -225,15 +225,32 @@ def agx_tonemap(image_data,
     return out
 
 
-def telecine_gamut_compression(image_data,
-                               threshold: float = 0.55,
-                               limit: float = 1.00,
+def standard_gamut_compression(image_data,
+                               attenuation: float = 0.15,
+                               desaturation: float = 0.5,
                                weights = REC2020_WEIGHTS):
     """
-    Smoothly compress hugely out-of-gamut colours when moving from
-    Rec.2020 to Rec.709 primaries, primarily for vintage telecine-style
-    tonemapping below.
+    Smooth highlight compression modeled after AgX-style gamut compression.
+    """
+    working_dtype = float_dtype(image_data)
+    a = working_dtype.type(attenuation)
+    d = working_dtype.type(desaturation)
+    one = working_dtype.type(1.0)
+    zero = working_dtype.type(0.0)
+    achrom = np.sum(image_data * weights, axis=-1, keepdims=True)
+    # avoid div by zero
+    safe_achrom = np.maximum(achrom, working_dtype.type(1e-6))
+    hilite_factor = safe_achrom / (safe_achrom + one)
+    mix_amt = np.clip(a + (d * hilite_factor), zero, one)
+    return image_data * (one - mix_amt) + achrom * mix_amt
+    
 
+def telecine_gamut_compression(image_data,
+                               threshold: float = 0.88,
+                               limit: float = 1.0,
+                               weights = REC2020_WEIGHTS):
+    """
+    Smoothly compress hugely out-of-gamut colours in a per-channel manner.
     Setting limit above 1.0 allows some gamut hard-clipping.
     """
     working_dtype = float_dtype(image_data)
@@ -260,18 +277,89 @@ def telecine_gamut_compression(image_data,
                       working_dtype.type(1e-6))
 
 
-def telecine_tonemap(image_data,
-                     skip_primary_transform: bool = False,
-                     knee_start: float = 0.350,
-                     white_point: float = 8.0,
-                     black_lift: float = 0.004,
-                     gamut_threshold: float = 0.55,
-                     gamut_limit: float = 1.00,
-                     compression_weights = REC2020_WEIGHTS,
+def standard_tonemap(image_data,
+                     gamma: float = 1.08,
+                     shoulder: float = 0.95,
+                     black_lift: float = 0.002,
+                     channel_weight: float = 0.35,
+                     highlight_coupling: float = 6.0,
+                     weights=REC2020_WEIGHTS,
                      out: np.ndarray = None):
+    """
+    Standard tonemapper designed to emulate a popular "scanner-style" curve.
+
+    `channel_weight` mixes between a purely luminance-mapped curve (0.0) and a
+    purely per-channel curve (1.0).
+
+    `highlight_coupling` additonally weights the per-channel curve more heavily
+    as values approach 1.0 to avoid untoward hue skews in highlights.
+    """
     working_dtype = float_dtype(image_data)
     is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
-    # is_grayscale = True
+    if out is None:
+        out = np.empty(image_data.shape, dtype=working_dtype)
+
+    g = working_dtype.type(gamma)
+    s = working_dtype.type(shoulder)
+    b = working_dtype.type(black_lift)
+    cw = working_dtype.type(channel_weight)
+    hc = working_dtype.type(highlight_coupling)
+    pivot = working_dtype.type(0.18)
+    one = working_dtype.type(1.0)
+    zero = working_dtype.type(0.0)
+
+    # split curve into its own internal function so it can be called on
+    # luminance or per-channel
+    def sigmoid(v):
+        log_e = np.log10(v / pivot)
+        slope = np.where(log_e > zero, g / s, g)
+        sig = one / (one + np.power(working_dtype.type(10.0), -slope * log_e))
+        np.power(sig, 2.4, out=sig)
+        sig = b + (one - b) * sig
+        return sig
+
+    step = chunk_row_step(image_data.shape)
+    for y in range(0, image_data.shape[0], step):
+        v = np.asarray(image_data[y:y + step], dtype=working_dtype)
+        if not is_grayscale:
+            # compress out-of-gamut values
+            v = standard_gamut_compression(v,
+                                           attenuation=0.15,
+                                           desaturation=0.45)
+        if is_grayscale:
+            out[y:y + step] = sigmoid(v)
+        else:
+            chan_scaled_img = sigmoid(v)
+            luminance = convert_to_grayscale(v, colourspace_weights=weights)
+            curved_luminance = sigmoid(luminance)
+            scale = np.divide(curved_luminance,
+                              luminance,
+                              out=np.zeros_like(luminance),
+                              # avoid divide by zero
+                              where=luminance > working_dtype.type(1e-6))
+            lum_scaled_img = v * scale[..., np.newaxis]
+            # normalize lum mapping, 0.0 - 1.0 to weight highlight coupling
+            t = np.clip(curved_luminance, zero, one)[..., np.newaxis]
+            effective_weight = cw + (one - cw) * np.power(t, hc)
+            out[y:y + step] = ((one - effective_weight) * lum_scaled_img +
+                               effective_weight * chan_scaled_img)
+    return out
+
+
+def telecine_tonemap(image_data,
+                     knee_start: float = 0.350,
+                     white_point: float = 8.00,
+                     black_lift: float = 0.004,
+                     gamut_threshold: float = 0.55,
+                     gamut_limit: float = 1.0,
+                     compression_weights=REC2020_WEIGHTS,
+                     out: np.ndarray = None):
+    """
+    CRT gamma-based tone curve with steeply compressed shoulder designed
+    to emulate 90s television / film transfers.
+    """
+    working_dtype = float_dtype(image_data)
+    is_grayscale = image_data.ndim < 3 or image_data.shape[-1] == 1
     
     if out is None:
         out = np.empty(image_data.shape, dtype=working_dtype)
@@ -279,7 +367,6 @@ def telecine_tonemap(image_data,
     mat_in = TELE_MAT_IN.astype(working_dtype, copy=False)
     mat_out = TELE_MAT_OUT.astype(working_dtype, copy=False)
 
-    
     w = working_dtype.type(white_point)
     k = working_dtype.type(knee_start)
     b = working_dtype.type(black_lift)
@@ -289,8 +376,7 @@ def telecine_tonemap(image_data,
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
         if not is_grayscale:
-            if not skip_primary_transform:
-                v = v @ mat_in
+            v = v @ mat_in
             # compress out-of-gamut values
             v = telecine_gamut_compression(v,
                                            threshold=gamut_threshold,
@@ -315,7 +401,7 @@ def telecine_tonemap(image_data,
         # return to display-linear signal
         out_chunk = models.eotf_BT1886(out_chunk)
         # convert back to rec. 2020
-        if not is_grayscale and not skip_primary_transform:
+        if not is_grayscale:
             out_chunk = out_chunk @ mat_out
         np.clip(out_chunk,
                 a_min=c_min,
