@@ -576,18 +576,16 @@ class ProcessingPipeline(QObject):
                     self.final_preview = agx_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'tele':
                     self.final_preview = telecine_tonemap(self.final_preview,
-                                                          knee_start=0.5,
-                                                          gamut_threshold=0.35,
-                                                          gamut_limit=1.1,
-                                                          compression_weights=SMPTE_C_WEIGHTS)
+                                                          knee_start=0.45,
+                                                          gamut_threshold=0.95,
+                                                          gamut_limit=1.15)
                 elif ep.tonemap_style == 'noritsu':
                     self.final_preview = standard_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'frontier':
                     self.final_preview = standard_tonemap(self.final_preview,
                                                           channel_weight=1.0,
-                                                          gamma=1.35,
-                                                          shoulder=1.25,
-                                                          black_lift=0.0)
+                                                          gamma=1.28,
+                                                          shoulder=1.25)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -712,10 +710,9 @@ class ProcessingPipeline(QObject):
                     agx_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'tele':
                     telecine_tonemap(working_image,
-                                     knee_start=0.5,
-                                     gamut_threshold=0.35,
-                                     gamut_limit=1.1,
-                                     compression_weights=SMPTE_C_WEIGHTS,
+                                     knee_start=0.45,
+                                     gamut_threshold=0.95,
+                                     gamut_limit=1.15,
                                      out=working_image)
                 elif ep.tonemap_style == 'noritsu':
                     standard_tonemap(working_image, out=working_image)
@@ -723,9 +720,8 @@ class ProcessingPipeline(QObject):
                     standard_tonemap(working_image,
                                      out=working_image,
                                      channel_weight=1.0,
-                                     gamma=1.35,
-                                     shoulder=1.25,
-                                     black_lift=0.0)
+                                     gamma=1.28,
+                                     shoulder=1.25)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

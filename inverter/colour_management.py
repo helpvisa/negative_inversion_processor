@@ -225,64 +225,38 @@ def agx_tonemap(image_data,
     return out
 
 
-def standard_gamut_compression(image_data,
-                               attenuation: float = 0.15,
-                               desaturation: float = 0.5,
-                               weights = REC2020_WEIGHTS):
-    """
-    Smooth highlight compression modeled after AgX-style gamut compression.
-    """
-    working_dtype = float_dtype(image_data)
-    a = working_dtype.type(attenuation)
-    d = working_dtype.type(desaturation)
-    one = working_dtype.type(1.0)
-    zero = working_dtype.type(0.0)
-    achrom = np.sum(image_data * weights, axis=-1, keepdims=True)
-    # avoid div by zero
-    safe_achrom = np.maximum(achrom, working_dtype.type(1e-6))
-    hilite_factor = safe_achrom / (safe_achrom + one)
-    mix_amt = np.clip(a + (d * hilite_factor), zero, one)
-    return image_data * (one - mix_amt) + achrom * mix_amt
-    
-
-def telecine_gamut_compression(image_data,
-                               threshold: float = 0.88,
-                               limit: float = 1.0,
-                               weights = REC2020_WEIGHTS):
+def compress_gamut(image_data, threshold: float = 0.85, limit: float = 1.0):
     """
     Smoothly compress hugely out-of-gamut colours in a per-channel manner.
     Setting limit above 1.0 allows some gamut hard-clipping.
     """
     working_dtype = float_dtype(image_data)
-    # don't bother with range slicing, since intention is to call this
-    # func from within the existing sliced ranges of the telecine tonemapper
-    # achrom = np.max(image_data, axis=-1, keepdims=True)
-    achrom = np.sum(image_data * weights, axis=-1, keepdims=True)
+    t = working_dtype.type(threshold)
+    l = working_dtype.type(limit)
+    one = working_dtype.type(1.0)
+    eps = working_dtype.type(1e-6)
+    achrom = np.max(image_data, axis=-1, keepdims=True)
     # avoid div by zero
-    safe_achrom = np.maximum(achrom, working_dtype.type(1e-6))
+    safe_achrom = np.maximum(achrom, eps)
     # distance from achromatic peak
     # anything >1 is out of gamut
     distance = (achrom - image_data) / safe_achrom
     # apply roll-off to any distance above threshold
-    t = working_dtype.type(threshold)
-    l = working_dtype.type(limit)
     span = l - t
     excess = distance - t
+    scale = span * (span / np.maximum(one - t, eps))
     compressed_distance = np.where(distance > t,
-                                   t + span * (excess /
-                                               (excess + span *
-                                                (span / (working_dtype.type(1.0) - t)))),
+                                   t + span * (excess / (excess + scale)),
                                    distance)
-    return np.maximum(achrom - compressed_distance * safe_achrom,
-                      working_dtype.type(1e-6))
+    return np.maximum(achrom - compressed_distance * safe_achrom, eps)
 
 
 def standard_tonemap(image_data,
                      gamma: float = 1.08,
                      shoulder: float = 0.95,
-                     black_lift: float = 0.002,
+                     black_lift: float = 0.004,
                      channel_weight: float = 0.35,
-                     highlight_coupling: float = 6.0,
+                     highlight_coupling: float = 4.0,
                      weights=REC2020_WEIGHTS,
                      out: np.ndarray = None):
     """
@@ -322,10 +296,7 @@ def standard_tonemap(image_data,
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
         if not is_grayscale:
-            # compress out-of-gamut values
-            v = standard_gamut_compression(v,
-                                           attenuation=0.15,
-                                           desaturation=0.45)
+            v = compress_gamut(v, threshold=0.8)
         if is_grayscale:
             out[y:y + step] = sigmoid(v)
         else:
@@ -352,7 +323,6 @@ def telecine_tonemap(image_data,
                      black_lift: float = 0.004,
                      gamut_threshold: float = 0.55,
                      gamut_limit: float = 1.0,
-                     compression_weights=REC2020_WEIGHTS,
                      out: np.ndarray = None):
     """
     CRT gamma-based tone curve with steeply compressed shoulder designed
@@ -377,11 +347,7 @@ def telecine_tonemap(image_data,
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
         if not is_grayscale:
             v = v @ mat_in
-            # compress out-of-gamut values
-            v = telecine_gamut_compression(v,
-                                           threshold=gamut_threshold,
-                                           limit=gamut_limit,
-                                           weights=compression_weights)
+            v = compress_gamut(v, threshold=gamut_threshold, limit=gamut_limit)
         # apply soft compression above a knee
         above_knee = v > k
         compressed = np.copy(v)
