@@ -15,6 +15,7 @@
 
 import os
 import sys
+import colour
 import numpy as np
 from pathlib import Path
 
@@ -94,3 +95,53 @@ def build_mips(image_data: np.ndarray, min_edge: int = 512) -> list[np.ndarray]:
                p[1:h2 * 2:2, 0:w2 * 2:2] + p[1:h2 * 2:2, 1:w2 * 2:2]) * np.float32(0.25)
         mips.append(mip)
     return mips
+
+
+def scale_rotate_primaries(primaries: np.ndarray,
+                           whitepoint: np.ndarray,
+                           inset: np.ndarray,
+                           rotation: np.ndarray):
+    """
+    Scale / rotate RGB primaries (degrees) around white point (CIE XY).
+    """
+    scale = 1.0 - inset
+    rot_rad = np.deg2rad(rotation)
+    vectors = (primaries - whitepoint) * scale[:, np.newaxis]
+    cos_t, sin_t = np.cos(rot_rad), np.sin(rot_rad)
+    return np.column_stack([
+        whitepoint[0] + vectors[:, 0] * cos_t - vectors[:, 1] * sin_t,
+        whitepoint[1] + vectors[:, 0] * sin_t + vectors[:, 1] * cos_t
+    ])
+
+
+def generate_inset_outset_matrices(primaries: list | np.ndarray,
+                                   whitepoint: list | np.ndarray,
+                                   inset: list | np.ndarray,
+                                   rotation: list | np.ndarray,
+                                   inset_reversal: float = 0.0,
+                                   rot_reversal: float = 0.0):
+    """
+    Generate a 3x3 inset / outset matrix pair based on primary
+    purity / rotation, much like blender / darktable.
+
+    Uses float32 to maintain pipeline compatibility (preventing memory blowups).
+    """
+    ps = np.asarray(primaries, dtype=np.float32)
+    w = np.asarray(whitepoint, dtype=np.float32)
+    i = np.asarray(inset, dtype=np.float32)
+    r = np.asarray(rotation, dtype=np.float32)
+
+    M_base = colour.normalised_primary_matrix(ps, w)
+    M_base_inv = np.linalg.inv(M_base)
+
+    ps_in = scale_rotate_primaries(ps, w, i, r)
+    M_in = colour.normalised_primary_matrix(ps_in, w)
+    inset_matrix = M_base_inv @ M_in
+
+    r_in = i * inset_reversal
+    r_rot = r * rot_reversal
+    r_ps = scale_rotate_primaries(ps, w, r_in, r_rot)
+    M_r = colour.normalised_primary_matrix(r_ps, w)
+    outset_matrix = np.linalg.inv(M_r) @ M_base
+
+    return inset_matrix, outset_matrix

@@ -49,8 +49,7 @@ from colour_management import (aces_tonemap, agx_tonemap,
 from sidecars import update_sidecar, load_params_from_sidecar
 from global_vars import (PHOTO_INDEX,
                          DEFAULT_VIEWPORT_W, DEFAULT_VIEWPORT_H,
-                         MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE,
-                         SMPTE_C_WEIGHTS)
+                         MAX_PREVIEW_SIZE, MIN_PREVIEW_SIZE)
 from helpers import get_resource_path, build_mips
 
 
@@ -575,17 +574,15 @@ class ProcessingPipeline(QObject):
                 if ep.tonemap_style == 'agx':
                     self.final_preview = agx_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'tele':
-                    self.final_preview = telecine_tonemap(self.final_preview,
-                                                          knee_start=0.45,
-                                                          gamut_threshold=0.95,
-                                                          gamut_limit=1.15)
+                    self.final_preview = telecine_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'noritsu':
                     self.final_preview = standard_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'frontier':
                     self.final_preview = standard_tonemap(self.final_preview,
                                                           channel_weight=1.0,
-                                                          gamma=1.28,
-                                                          shoulder=1.25)
+                                                          gamma=1.24,
+                                                          shoulder=1.2,
+                                                          toe=0.92)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -709,19 +706,16 @@ class ProcessingPipeline(QObject):
                 if ep.tonemap_style == 'agx':
                     agx_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'tele':
-                    telecine_tonemap(working_image,
-                                     knee_start=0.45,
-                                     gamut_threshold=0.95,
-                                     gamut_limit=1.15,
-                                     out=working_image)
+                    telecine_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'noritsu':
                     standard_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'frontier':
                     standard_tonemap(working_image,
                                      out=working_image,
                                      channel_weight=1.0,
-                                     gamma=1.28,
-                                     shoulder=1.25)
+                                     gamma=1.24,
+                                     shoulder=1.2,
+                                     toe=0.92)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

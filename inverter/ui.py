@@ -501,6 +501,9 @@ class EditingDisplay(QWidget):
         QShortcut("Ctrl+E", self, activated=self.estimate_ratios)
         # set offset density automatically
         QShortcut("Ctrl+D", self, activated=self.automate_offset)
+        # switch between tonemappers easily
+        QShortcut("Ctrl+Up", self, activated=self.prev_tonemapper)
+        QShortcut("Ctrl+Down", self, activated=self.next_tonemapper)
 
         # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")
@@ -656,6 +659,16 @@ class EditingDisplay(QWidget):
             self.trigger_raw_load(self.file_list.currentItem().text())
         else:
             self.push_message("No previous image to load.")
+
+    def next_tonemapper(self):
+        tp = self.tool_panel
+        next_row = (tp.tonemap_combobox.currentIndex() + 1) % tp.tonemap_combobox.count()
+        tp.tonemap_combobox.setCurrentIndex(next_row)
+
+    def prev_tonemapper(self):
+        tp = self.tool_panel
+        prev_row = (tp.tonemap_combobox.currentIndex() - 1) % tp.tonemap_combobox.count()
+        tp.tonemap_combobox.setCurrentIndex(prev_row)
 
     def target_slider(self, slider):
         if self.current_slider_target:

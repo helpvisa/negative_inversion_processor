@@ -18,8 +18,9 @@ import sys
 import numpy as np
 from functools import partial
 from processing import chunk_row_step, convert_to_grayscale
-from helpers import float_dtype
-from global_vars import LUT_CACHE, REC2020_WEIGHTS
+from helpers import float_dtype, generate_inset_outset_matrices
+from global_vars import (LUT_CACHE,
+                         REC2020_WEIGHTS, REC709_WEIGHTS, SMPTE_C_WEIGHTS)
 from scipy.ndimage import map_coordinates
 from colour import (matrix_RGB_to_RGB, RGB_COLOURSPACES,
                     cctf_encoding, cctf_decoding,
@@ -61,12 +62,27 @@ AGX_MAT_OUT = np.array([
     [-0.14132975, 1.15782370, -0.01649393],
     [-0.14132975, -0.11060664, 1.25193640]
 ])
-# telecine matrices
+# telecine and standard matrices
 # pull transforms for BT.2020 and BT.709 from colour lib
 BT2020 = RGB_COLOURSPACES["ITU-R BT.2020"]
 BT601 = RGB_COLOURSPACES["SMPTE C"]
-TELE_MAT_IN = (BT601.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
-TELE_MAT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT601.matrix_RGB_to_XYZ).T
+TELE_CT_IN = (BT601.matrix_XYZ_to_RGB @ BT2020.matrix_RGB_to_XYZ).T
+TELE_CT_OUT = (BT2020.matrix_XYZ_to_RGB @ BT601.matrix_RGB_to_XYZ).T
+TELE_INSET, TELE_OUTSET = generate_inset_outset_matrices(primaries=BT601.primaries,
+                                                         whitepoint=BT601.whitepoint,
+                                                         inset=[0.15, 0.15, 0.23],
+                                                         rotation=[0.0, 3.0, 3.0],
+                                                         inset_reversal=0.8,
+                                                         rot_reversal=1.0)
+TELE_MAT_IN = TELE_INSET.T
+TELE_MAT_OUT = TELE_OUTSET.T
+# minilab inset/outset matrices (in linear rec.2020)
+STANDARD_MAT_IN, STANDARD_MAT_OUT = generate_inset_outset_matrices(primaries=BT2020.primaries,
+                                                                   whitepoint=BT2020.whitepoint,
+                                                                   inset=[0.25, 0.25, 0.4],
+                                                                   rotation=[2.0, -1.0, -3.0],
+                                                                   inset_reversal=0.8,
+                                                                   rot_reversal=1.0)
 
 
 def get_supported_colour_profiles():
@@ -225,7 +241,7 @@ def agx_tonemap(image_data,
     return out
 
 
-def compress_gamut(image_data, threshold: float = 0.85, limit: float = 1.0):
+def compress_gamut(image_data, threshold: float = 0.9, limit: float = 1.0):
     """
     Smoothly compress hugely out-of-gamut colours in a per-channel manner.
     Setting limit above 1.0 allows some gamut hard-clipping.
@@ -233,31 +249,40 @@ def compress_gamut(image_data, threshold: float = 0.85, limit: float = 1.0):
     working_dtype = float_dtype(image_data)
     t = working_dtype.type(threshold)
     l = working_dtype.type(limit)
+    zero = working_dtype.type(0.0)
     one = working_dtype.type(1.0)
     eps = working_dtype.type(1e-6)
+
     achrom = np.max(image_data, axis=-1, keepdims=True)
     # avoid div by zero
     safe_achrom = np.maximum(achrom, eps)
     # distance from achromatic peak
     # anything >1 is out of gamut
     distance = (achrom - image_data) / safe_achrom
+    # couple distance across RGB to avoid hue skew
+    max_dist = np.max(distance, axis=-1, keepdims=True)
     # apply roll-off to any distance above threshold
-    span = l - t
-    excess = distance - t
+    span = np.maximum(l - t, eps)
+    excess = np.maximum(max_dist - t, zero)
     scale = span * (span / np.maximum(one - t, eps))
-    compressed_distance = np.where(distance > t,
+    compressed_distance = np.where(max_dist > t,
                                    t + span * (excess / (excess + scale)),
-                                   distance)
-    return np.maximum(achrom - compressed_distance * safe_achrom, eps)
+                                   max_dist)
+    dist_scale = np.where(max_dist > eps,
+                          compressed_distance / np.maximum(max_dist, eps),
+                          one)
+    compressed = achrom - (distance * dist_scale) * safe_achrom
+    return np.maximum(compressed, zero) if limit <= 1.0 else compressed
 
 
 def standard_tonemap(image_data,
                      gamma: float = 1.08,
                      shoulder: float = 0.95,
-                     black_lift: float = 0.004,
-                     channel_weight: float = 0.35,
+                     toe: float = 1.1,
+                     transition_length: float = 0.2,
+                     black_lift: float = 0.002,
+                     channel_weight: float = 0.4,
                      highlight_coupling: float = 4.0,
-                     weights=REC2020_WEIGHTS,
                      out: np.ndarray = None):
     """
     Standard tonemapper designed to emulate a popular "scanner-style" curve.
@@ -275,54 +300,68 @@ def standard_tonemap(image_data,
 
     g = working_dtype.type(gamma)
     s = working_dtype.type(shoulder)
+    t = working_dtype.type(toe)
+    trans = working_dtype.type(transition_length)
     b = working_dtype.type(black_lift)
     cw = working_dtype.type(channel_weight)
     hc = working_dtype.type(highlight_coupling)
     pivot = working_dtype.type(0.18)
     one = working_dtype.type(1.0)
     zero = working_dtype.type(0.0)
+    half = working_dtype.type(0.5)
+    ten = working_dtype.type(10.0)
+    twofour = working_dtype.type(2.4)
+
+    mat_in = STANDARD_MAT_IN.astype(working_dtype, copy=False).T
+    mat_out = STANDARD_MAT_OUT.astype(working_dtype, copy=False).T
 
     # split curve into its own internal function so it can be called on
     # luminance or per-channel
     def sigmoid(v):
         log_e = np.log10(v / pivot)
-        slope = np.where(log_e > zero, g / s, g)
-        sig = one / (one + np.power(working_dtype.type(10.0), -slope * log_e))
-        np.power(sig, 2.4, out=sig)
+        toe_slope = g / t
+        shoulder_slope = g / s
+        blend = half * (one + np.tanh(log_e / trans))
+        slope = toe_slope * (one - blend) + shoulder_slope * blend
+        sig = one / (one + np.power(ten, -slope * log_e))
+        np.power(sig, twofour, out=sig)
         sig = b + (one - b) * sig
         return sig
 
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
-        if not is_grayscale:
-            v = compress_gamut(v, threshold=0.8)
         if is_grayscale:
             out[y:y + step] = sigmoid(v)
         else:
+            v = v @ mat_in
+            if channel_weight >= 1.0:
+                # break early; we aren't mixing luminance-based curves
+                out[y:y + step] = sigmoid(v) @ mat_out
+                continue
+            luminance = np.max(v, axis=-1, keepdims=True)
             chan_scaled_img = sigmoid(v)
-            luminance = convert_to_grayscale(v, colourspace_weights=weights)
             curved_luminance = sigmoid(luminance)
             scale = np.divide(curved_luminance,
                               luminance,
                               out=np.zeros_like(luminance),
                               # avoid divide by zero
                               where=luminance > working_dtype.type(1e-6))
-            lum_scaled_img = v * scale[..., np.newaxis]
+            lum_scaled_img = v * scale
             # normalize lum mapping, 0.0 - 1.0 to weight highlight coupling
-            t = np.clip(curved_luminance, zero, one)[..., np.newaxis]
-            effective_weight = cw + (one - cw) * np.power(t, hc)
+            lum_norm = np.clip(curved_luminance, zero, one)
+            effective_weight = cw + (one - cw) * np.power(lum_norm, hc)
             out[y:y + step] = ((one - effective_weight) * lum_scaled_img +
-                               effective_weight * chan_scaled_img)
+                               effective_weight * chan_scaled_img) @ mat_out
     return out
 
 
 def telecine_tonemap(image_data,
-                     knee_start: float = 0.350,
-                     white_point: float = 8.00,
+                     knee_start: float = 0.55,
+                     white_point: float = 4.00,
                      black_lift: float = 0.004,
-                     gamut_threshold: float = 0.55,
-                     gamut_limit: float = 1.0,
+                     gamut_threshold: float = 0.85,
+                     gamut_limit: float = 1.12,
                      out: np.ndarray = None):
     """
     CRT gamma-based tone curve with steeply compressed shoulder designed
@@ -334,6 +373,8 @@ def telecine_tonemap(image_data,
     if out is None:
         out = np.empty(image_data.shape, dtype=working_dtype)
 
+    ct_in = TELE_CT_IN.astype(working_dtype, copy=False)
+    ct_out = TELE_CT_OUT.astype(working_dtype, copy=False)
     mat_in = TELE_MAT_IN.astype(working_dtype, copy=False)
     mat_out = TELE_MAT_OUT.astype(working_dtype, copy=False)
 
@@ -346,8 +387,9 @@ def telecine_tonemap(image_data,
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
         if not is_grayscale:
-            v = v @ mat_in
+            v = v @ ct_in
             v = compress_gamut(v, threshold=gamut_threshold, limit=gamut_limit)
+            v = v @ mat_in
         # apply soft compression above a knee
         above_knee = v > k
         compressed = np.copy(v)
@@ -368,7 +410,7 @@ def telecine_tonemap(image_data,
         out_chunk = models.eotf_BT1886(out_chunk)
         # convert back to rec. 2020
         if not is_grayscale:
-            out_chunk = out_chunk @ mat_out
+            out_chunk = out_chunk @ mat_out @ ct_out
         np.clip(out_chunk,
                 a_min=c_min,
                 a_max=c_max,
