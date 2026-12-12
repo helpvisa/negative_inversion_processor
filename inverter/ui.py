@@ -519,7 +519,11 @@ class EditingDisplay(QWidget):
             self.preview_quality_combobox.addItem(item['display'],
                                                   userData=item['data'])
         self.preview_quality_combobox.setCurrentText("Medium")
-        self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
+        self.active_version_layout = QHBoxLayout()
+        self.active_version_label = QLabel("Active Version")
+        self.active_version_combobox = QComboBox()
+        self.add_version_button = QPushButton("New Version")
+        self.remove_version_button = QPushButton("Delete Version")
         self.profile_warning = QLabel("NIP processes all images in Linear Rec.2020.")
         self.profile_picker = QComboBox()
         self.profile_picker.addItem("sRGB Gamma 2.2",
@@ -573,6 +577,11 @@ class EditingDisplay(QWidget):
         self.load_layout.addWidget(self.load_folder_button)
         self.format_layout.addWidget(self.profile_picker)
         self.format_layout.addWidget(self.format_combobox)
+        self.active_version_layout.addWidget(self.active_version_label)
+        self.active_version_layout.addWidget(self.active_version_combobox)
+        self.active_version_layout.addWidget(self.add_version_button)
+        self.active_version_layout.addWidget(self.remove_version_button)
+        self.export_layout.addLayout(self.active_version_layout)
         self.export_layout.addWidget(self.profile_warning)
         self.export_layout.addLayout(self.format_layout)
         self.export_layout.addWidget(self.save_button)
@@ -605,7 +614,7 @@ class EditingDisplay(QWidget):
         self.file_list.itemActivated.connect(self.handle_list_view_activation)
         self.file_list.customContextMenuRequested.connect(self.handle_list_view_menu)
         self.preview_quality_combobox.currentIndexChanged.connect(self.handle_preview_size_change)
-        PIPELINE.rawLoaded.connect(self.update_current_filename_display)
+        PIPELINE.rawLoaded.connect(self.update_versions_and_filename_display)
         PIPELINE.messageRaised.connect(self.push_message)
         PIPELINE.editParamsUpdated.connect(self.set_edit_params_from_pipeline)
         PIPELINE.photoIndexUpdated.connect(self.update_list_view)
@@ -1127,7 +1136,10 @@ class EditingDisplay(QWidget):
                   file=sys.stderr)
             self.push_message(f"{avail_gb:.2f}GB of memory available for export use.")
             # assume (in the worst case) that each scan requires 2GB to process
-            max_concurrent_exports = int(avail_gb / 2)
+            # max_concurrent_exports = int(avail_gb / 2)
+            # temporary clamp to 1
+            # concurrent exports jumble export time and cause out-of-order sort
+            max_concurrent_exports = 1
             # don't over-stress low-core CPUs
             if max_concurrent_exports > avail_cpus:
                 max_concurrent_exports = avail_cpus
@@ -1169,7 +1181,8 @@ class EditingDisplay(QWidget):
                 self.images_exported = 0
                 self.push_message("Finished exporting all images!")
 
-    def update_current_filename_display(self, filename: str):
+    def update_versions_and_filename_display(self, filename: str):
+        # display correct filename
         self.current_file_label.setText(filename)
         self.push_message("Loading finished.")
 

@@ -66,7 +66,7 @@ MIN_PREVIEW_SIZE = 32
 
 # index of photos that have been loaded
 # layout for each entry is:
-#   - file_name (index)
+#   - file_name+version (index) (i.e. file0)
 #   - edit_params
 PHOTO_INDEX = dict()
 

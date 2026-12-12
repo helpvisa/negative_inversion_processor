@@ -13,9 +13,10 @@
 # You should have received a copy of the GNU General Public License along with
 # Negative Inversion Processor. If not, see <https://www.gnu.org/licenses/>. 
 
+from __future__ import annotations  # allow forward references
 import copy
 from enum import IntEnum
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, Tuple
 import numpy.typing as npt
 
@@ -31,6 +32,10 @@ class Stage(IntEnum):
 
 @dataclass
 class EditParams:
+    # current profile name
+    current_version: int = 0
+    sub_params: list[EditParams] | None = field(default=None)
+
     # correct the current image
     ffc_image: str = None
     rotation: int = 0
@@ -77,14 +82,17 @@ class EditParams:
     power: float = 1.0
     lut: bool = False
     lut_name: str = None
-    lut_input_cs: str = "DaVinci Wide Gamut"
-    lut_output_cs: str = "ITU-R BT.709"
+    lut_input_cs: str = "sRGB"
+    lut_output_cs: str = "sRGB"
     tonemap: bool = False
     tonemap_style: str = "agx"
     sharpening: float = 0.0
     in_saturation: float = 1.0
     out_saturation: float = 1.0
     
+    def __post_init__(self) -> None:
+        if self.sub_params is None:
+            self.sub_params = [EditParams(sub_params=[])]
 
     def copy(self) -> "EditParams":
         """
