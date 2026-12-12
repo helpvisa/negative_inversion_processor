@@ -22,6 +22,7 @@ from global_vars import PHOTO_INDEX
 
 def serialize_edit_params(ep: EditParams):
     serialized = {
+        "name": ep.name,
         "current_version": ep.current_version,
         "ffc_image": ep.ffc_image,
         "rotation": ep.rotation,

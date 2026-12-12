@@ -33,6 +33,7 @@ class Stage(IntEnum):
 @dataclass
 class EditParams:
     # current profile name
+    name: str = "Default"
     current_version: int = 0
     sub_params: list[EditParams] | None = field(default=None)
 

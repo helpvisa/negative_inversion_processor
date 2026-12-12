@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget,
                                QGraphicsScene, QSplitter,
                                QCheckBox, QGroupBox, QScrollArea, QComboBox,
                                QSizePolicy, QListWidget, QAbstractItemView,
-                               QMessageBox, QMenu)
+                               QMessageBox, QMenu, QInputDialog, QLineEdit)
 from colour import cctf_encoding
 from custom_widgets import ImageView, LabeledSlider, ColorPicker
 from colour_management import (linear_to_sRGB, get_supported_colour_profiles,
@@ -501,9 +501,13 @@ class EditingDisplay(QWidget):
         QShortcut("Ctrl+E", self, activated=self.estimate_ratios)
         # set offset density automatically
         QShortcut("Ctrl+D", self, activated=self.automate_offset)
-        # switch between tonemappers easily
+        # switch between tonemappers and version easily
         QShortcut("Ctrl+Up", self, activated=self.prev_tonemapper)
         QShortcut("Ctrl+Down", self, activated=self.next_tonemapper)
+        QShortcut("Ctrl+PgUp", self, activated=self.prev_version)
+        QShortcut("Ctrl+PgDown", self, activated=self.next_version)
+        QShortcut("Ctrl+N", self, activated=self.add_version)
+        QShortcut("Ctrl+R", self, activated=self.remove_version)
 
         # UI controls
         self.current_file_label = QLabel("NO FILE LOADED")
@@ -614,6 +618,9 @@ class EditingDisplay(QWidget):
         self.file_list.itemActivated.connect(self.handle_list_view_activation)
         self.file_list.customContextMenuRequested.connect(self.handle_list_view_menu)
         self.preview_quality_combobox.currentIndexChanged.connect(self.handle_preview_size_change)
+        self.active_version_combobox.currentIndexChanged.connect(self.change_active_version)
+        self.add_version_button.clicked.connect(self.add_version)
+        self.remove_version_button.clicked.connect(self.remove_version)
         PIPELINE.rawLoaded.connect(self.update_versions_and_filename_display)
         PIPELINE.messageRaised.connect(self.push_message)
         PIPELINE.editParamsUpdated.connect(self.set_edit_params_from_pipeline)
@@ -653,6 +660,15 @@ class EditingDisplay(QWidget):
             elif hasattr(tool, "currentIndexChanged"):
                 tool.currentIndexChanged.connect(self.update_edit_params)
 
+    def change_active_version(self, new_index):
+        active_edit_params = self.edit_params.sub_params[new_index].copy()
+        active_edit_params.sub_params = self.edit_params.sub_params
+        self.edit_params = active_edit_params
+        # self.edit_params.current_version = new_index
+        if PIPELINE:
+            PIPELINE.process_image(self.edit_params.copy())
+            self.set_edit_params_from_pipeline()
+
     def load_next_image(self):
         if self.file_list.count() > 1:
             next_row = (self.file_list.currentRow() + 1) % self.file_list.count()
@@ -678,6 +694,14 @@ class EditingDisplay(QWidget):
         tp = self.tool_panel
         prev_row = (tp.tonemap_combobox.currentIndex() - 1) % tp.tonemap_combobox.count()
         tp.tonemap_combobox.setCurrentIndex(prev_row)
+
+    def next_version(self):
+        next_row = (self.active_version_combobox.currentIndex() + 1) % self.active_version_combobox.count()
+        self.active_version_combobox.setCurrentIndex(next_row)
+
+    def prev_version(self):
+        prev_row = (self.active_version_combobox.currentIndex() - 1) % self.active_version_combobox.count()
+        self.active_version_combobox.setCurrentIndex(prev_row)
 
     def target_slider(self, slider):
         if self.current_slider_target:
@@ -760,6 +784,51 @@ class EditingDisplay(QWidget):
         tp.offset_slider.valueChanged.emit(difference)
         self.push_message("Automatically set offset to middle gray.")
            
+    def add_version(self):
+        # first prompt user for a name for this version
+        new_idx = self.active_version_combobox.count()
+        text, ok = QInputDialog.getText(self,
+                                        "Create New Version",
+                                        "Enter new version name:",
+                                        QLineEdit.EchoMode.Normal,
+                                        f"Version {new_idx}")
+        if ok and text:
+            shallow_clone = self.edit_params.copy()
+            shallow_clone.sub_params = []
+            # don't add one, since count is always (last_idx)+1
+            shallow_clone.current_version = new_idx
+            shallow_clone.name = text
+            self.edit_params.current_version = new_idx
+            self.edit_params.name = text
+            self.edit_params.sub_params.append(shallow_clone)
+            self.active_version_combobox.setCurrentIndex(new_idx)
+
+    def remove_version(self):
+        # first prompt user for a name for this version
+        reply = QMessageBox.question(self,
+                                     "WARNING",
+                                     "Are you sure you want to delete the "
+                                     "current version of your edit?")
+        if reply == QMessageBox.StandardButton.No:
+            return
+        if self.active_version_combobox.count() < 2:
+            QMessageBox.critical("Can't delete current version, "
+                                 "because it's the only one you've got!")
+            return
+        current_idx = self.active_version_combobox.currentIndex()
+        self.push_message(f"Removing \"{self.edit_params.name}\" "
+                          "from version list.")
+        # don't worry about other entries if this is the last one
+        if current_idx != len(self.edit_params.sub_params) - 1:
+            # start from after current_idx
+            for entry in self.edit_params.sub_params[current_idx+1:]:
+                entry.current_version -= 1
+            self.edit_paramssub_params.pop(current_idx)
+            self.change_active_version(current_idx)
+        else:
+            self.edit_params.sub_params.pop()
+            self.change_active_version(current_idx - 1)
+
     def copy_parameters(self):
         global CLIPBOARD
         CLIPBOARD = self.edit_params.copy()
@@ -768,8 +837,14 @@ class EditingDisplay(QWidget):
     def paste_parameters(self):
         global CLIPBOARD
         if CLIPBOARD and PIPELINE:
+            # store current active profile
+            current_version = self.edit_params.current_version
             self.push_message("Image parameters pasted from clipboard.")
             new_edit_params = CLIPBOARD.copy()
+            new_edit_params.current_version = current_version
+            shallow_clone = new_edit_params.copy()
+            shallow_clone.sub_params = []
+            new_edit_params.sub_params[current_version] = shallow_clone
             PIPELINE.process_image(new_edit_params.copy(), force_refresh=True)
             self.set_edit_params_from_pipeline()
 
@@ -811,6 +886,7 @@ class EditingDisplay(QWidget):
         # update slider enable/disable state
         self.sync_ui_sliders()
 
+        ep.current_version = self.active_version_combobox.currentData()
         ep.ffc_image = tp.ffc_label.text()
         ep.crop_angle = tp.crop_angle_slider.value()
         ep.crop_ratio = tp.crop_ratio_combobox.currentData()
@@ -854,6 +930,11 @@ class EditingDisplay(QWidget):
         ep.lut_name = tp.lut_selection_label.text()
         ep.lut_input_cs = tp.lut_input_combobox.currentData()
         ep.lut_output_cs = tp.lut_output_combobox.currentData()
+        # copy current parameters to the active sub-version
+        if ep.sub_params[ep.current_version]:
+            shallow_clone = ep.copy()
+            shallow_clone.sub_params = []
+            ep.sub_params[ep.current_version] = shallow_clone
         if PIPELINE:
             PIPELINE.process_image(ep.copy())
 
@@ -862,6 +943,7 @@ class EditingDisplay(QWidget):
         ep = self.edit_params
         tp = self.tool_panel
         # block signals to prevent early loads / edit corruption
+        self.active_version_combobox.blockSignals(True)
         tp.crop_ratio_combobox.blockSignals(True)
         tp.crop_portrait_checkbox.blockSignals(True)
         tp.skip_inversion_checkbox.blockSignals(True)
@@ -872,6 +954,10 @@ class EditingDisplay(QWidget):
         tp.lut_input_combobox.blockSignals(True)
         tp.lut_output_combobox.blockSignals(True)
         # now (safely) set params
+        self.active_version_combobox.clear()
+        for idx, entry in enumerate(ep.sub_params):
+            self.active_version_combobox.addItem(f"{entry.name}", userData=idx)
+        self.active_version_combobox.setCurrentIndex(ep.current_version)
         tp.ffc_label.setText(ep.ffc_image)
         tp.crop_angle_slider.setValue(ep.crop_angle)
         tp.crop_portrait_checkbox.setChecked(ep.crop_portrait)
@@ -938,6 +1024,7 @@ class EditingDisplay(QWidget):
             out_idx = supported_profiles.index(ep.lut_output_cs)
             tp.lut_output_combobox.setCurrentIndex(out_idx)
         # now re-enable signals after setting everything
+        self.active_version_combobox.blockSignals(False)
         tp.crop_ratio_combobox.blockSignals(False)
         tp.crop_portrait_checkbox.blockSignals(False)
         tp.skip_inversion_checkbox.blockSignals(False)
