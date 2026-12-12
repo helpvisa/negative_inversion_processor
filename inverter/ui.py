@@ -460,8 +460,8 @@ class EditingDisplay(QWidget):
         # straightening and cropping controls
         QShortcut("I", self, activated=lambda: self.increase_any_slider(tp.crop_angle_slider))
         QShortcut("U", self, activated=lambda: self.decrease_any_slider(tp.crop_angle_slider))
-        QShortcut("H", self, activated=lambda: self.increase_any_slider(tp.crop_offset_x_slider))
-        QShortcut("L", self, activated=lambda: self.decrease_any_slider(tp.crop_offset_x_slider))
+        QShortcut("L", self, activated=lambda: self.increase_any_slider(tp.crop_offset_x_slider))
+        QShortcut("H", self, activated=lambda: self.decrease_any_slider(tp.crop_offset_x_slider))
         QShortcut("J", self, activated=lambda: self.increase_any_slider(tp.crop_offset_y_slider))
         QShortcut("K", self, activated=lambda: self.decrease_any_slider(tp.crop_offset_y_slider))
         QShortcut("Ctrl+H", self, activated=lambda: self.increase_any_slider(tp.crop_width_slider))
@@ -1203,6 +1203,7 @@ class EditingDisplay(QWidget):
                     "final_path": final_path
                 }
                 batch_objs.append(batch_export_path)
+            batch_objs.sort(key=lambda x: x['entry_name'])
             self.images_to_export = images_to_export
             self.performing_batch_export = True
             current_idx = 0
