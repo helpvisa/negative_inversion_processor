@@ -579,10 +579,10 @@ class ProcessingPipeline(QObject):
                     self.final_preview = standard_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'frontier':
                     self.final_preview = standard_tonemap(self.final_preview,
-                                                          channel_weight=1.0,
-                                                          gamma=1.24,
-                                                          shoulder=1.2,
-                                                          toe=0.92)
+                                                          channel_weight=0.9,
+                                                          gamma=1.35,
+                                                          shoulder=1.4,
+                                                          toe=1.4)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -712,10 +712,10 @@ class ProcessingPipeline(QObject):
                 elif ep.tonemap_style == 'frontier':
                     standard_tonemap(working_image,
                                      out=working_image,
-                                     channel_weight=1.0,
-                                     gamma=1.24,
-                                     shoulder=1.2,
-                                     toe=0.92)
+                                     channel_weight=0.9,
+                                     gamma=1.35,
+                                     shoulder=1.4,
+                                     toe=1.4)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

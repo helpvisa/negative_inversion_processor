@@ -282,7 +282,7 @@ def standard_tonemap(image_data,
                      transition_length: float = 0.2,
                      black_lift: float = 0.002,
                      channel_weight: float = 0.4,
-                     highlight_coupling: float = 4.0,
+                     highlight_coupling: float = 2.0,
                      out: np.ndarray = None):
     """
     Standard tonemapper designed to emulate a popular "scanner-style" curve.
