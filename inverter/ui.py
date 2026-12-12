@@ -812,7 +812,9 @@ class EditingDisplay(QWidget):
         if reply == QMessageBox.StandardButton.No:
             return
         if self.active_version_combobox.count() < 2:
-            QMessageBox.critical("Can't delete current version, "
+            QMessageBox.critical(self,
+                                 "NO!",
+                                 "Can't delete current version, "
                                  "because it's the only one you've got!")
             return
         current_idx = self.active_version_combobox.currentIndex()
@@ -823,7 +825,10 @@ class EditingDisplay(QWidget):
             # start from after current_idx
             for entry in self.edit_params.sub_params[current_idx+1:]:
                 entry.current_version -= 1
-            self.edit_paramssub_params.pop(current_idx)
+                # safety net
+                if entry.current_version < 0:
+                    entry.current_version = 0
+            self.edit_params.sub_params.pop(current_idx)
             self.change_active_version(current_idx)
         else:
             self.edit_params.sub_params.pop()

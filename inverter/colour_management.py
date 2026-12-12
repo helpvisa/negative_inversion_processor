@@ -79,9 +79,9 @@ TELE_MAT_OUT = TELE_OUTSET.T
 # minilab inset/outset matrices (in linear rec.2020)
 STANDARD_MAT_IN, STANDARD_MAT_OUT = generate_inset_outset_matrices(primaries=BT2020.primaries,
                                                                    whitepoint=BT2020.whitepoint,
-                                                                   inset=[0.25, 0.25, 0.4],
+                                                                   inset=[0.15, 0.15, 0.32],
                                                                    rotation=[2.0, -1.0, -3.0],
-                                                                   inset_reversal=0.8,
+                                                                   inset_reversal=0.15,
                                                                    rot_reversal=1.0)
 
 
@@ -357,10 +357,10 @@ def standard_tonemap(image_data,
 
 
 def telecine_tonemap(image_data,
-                     knee_start: float = 0.55,
+                     knee_start: float = 0.45,
                      white_point: float = 4.00,
-                     black_lift: float = 0.004,
-                     gamut_threshold: float = 0.85,
+                     black_lift: float = 0.006,
+                     gamut_threshold: float = 0.88,
                      gamut_limit: float = 1.12,
                      out: np.ndarray = None):
     """
@@ -381,8 +381,13 @@ def telecine_tonemap(image_data,
     w = working_dtype.type(white_point)
     k = working_dtype.type(knee_start)
     b = working_dtype.type(black_lift)
-    c_max = working_dtype.type(1.0)
-    c_min = working_dtype.type(0.0)
+    one = working_dtype.type(1.0)
+    zero = working_dtype.type(0.0)
+    eps = working_dtype.type(1e-6)
+    span = np.maximum(one - k, eps)
+    wk = np.maximum(w - k, span + eps)
+    knee_scale = span * (wk / (wk - span))
+
     step = chunk_row_step(image_data.shape)
     for y in range(0, image_data.shape[0], step):
         v = np.asarray(image_data[y:y + step], dtype=working_dtype)
@@ -390,30 +395,32 @@ def telecine_tonemap(image_data,
             v = v @ ct_in
             v = compress_gamut(v, threshold=gamut_threshold, limit=gamut_limit)
             v = v @ mat_in
-        # apply soft compression above a knee
+        # apply soft compression above a knee, per-channel
         above_knee = v > k
         compressed = np.copy(v)
-        vk = v[above_knee] - k
-        # shoulder [k, white_point] toward 1.0
-        span = c_max - k
-        wk = w - k
-        compressed[above_knee] = k + span * (vk / (vk + span * (wk / (wk - span))))
-        # slightly lift midtones, accounts for darkening by transfer function
+        if np.any(above_knee):
+            vk = v[above_knee] - k
+            compressed[above_knee] = k + span * (vk / (vk + knee_scale))
+        # lift midtones going into CRT space
         out_chunk = np.power(np.clip(compressed,
-                                     a_min=c_min,
-                                     a_max=c_max), working_dtype.type(0.88))
-        # apply CRT opto-electric transfer function
+                                     a_min=zero,
+                                     a_max=one), working_dtype.type(0.88))
+        # apply crt opto-electric transfer function
         out_chunk = models.oetf_BT601(out_chunk)
-        # apply black lift
-        out_chunk = out_chunk * (c_max - b) + b
-        # return to display-linear signal
+        # apply black level, if not zero
+        if b != zero:
+            out_chunk = out_chunk * (one - b) + b
+        # return to display-linear
         out_chunk = models.eotf_BT1886(out_chunk)
         # convert back to rec. 2020
         if not is_grayscale:
             out_chunk = out_chunk @ mat_out @ ct_out
+        else:
+            out_chunk = out_chunk
+
         np.clip(out_chunk,
-                a_min=c_min,
-                a_max=c_max,
+                a_min=zero,
+                a_max=one,
                 out=out[y:y + step])
     return out
 
