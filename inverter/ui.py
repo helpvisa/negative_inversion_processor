@@ -381,9 +381,9 @@ class ToolPanel(QWidget):
         self.agx_contrast_slider = LabeledSlider("AgX Contrast",
                                                  1.0, 7.0, 3.0, 500)
         self.agx_shoulder_slider = LabeledSlider("AgX Shoulder",
-                                                 0.1, 5.0, 1.8, 500)
+                                                 0.1, 10.0, 1.8, 500)
         self.agx_toe_slider = LabeledSlider("AgX Toe",
-                                            0.1, 5.0, 2.4, 500)
+                                            0.1, 10.0, 2.4, 500)
         agx_layout.addWidget(self.agx_contrast_slider)
         agx_layout.addWidget(self.agx_shoulder_slider)
         agx_layout.addWidget(self.agx_toe_slider)
@@ -395,9 +395,9 @@ class ToolPanel(QWidget):
         self.minilab_contrast_slider = LabeledSlider("Curve Gamma",
                                                      0.25, 5.0, 1.2, 500)
         self.minilab_shoulder_slider = LabeledSlider("Curve Shoulder",
-                                                     0.1, 3.0, 1.0, 500)
+                                                     0.1, 5.0, 1.0, 500)
         self.minilab_toe_slider = LabeledSlider("Curve Toe",
-                                                0.1, 3.0, 1.0, 500)
+                                                0.1, 5.0, 1.0, 500)
         self.minilab_weight_slider = LabeledSlider("Channel Weight",
                                                    0.0, 1.0, 0.0, 500)
         minilab_layout.addWidget(self.minilab_contrast_slider)
@@ -1323,11 +1323,8 @@ class EditingDisplay(QWidget):
             print(f"{avail_gb:.2f}GB of memory available for use while exporting.",
                   file=sys.stderr)
             self.push_message(f"{avail_gb:.2f}GB of memory available for export use.")
-            # assume (in the worst case) that each scan requires 2GB to process
-            # max_concurrent_exports = int(avail_gb / 2)
-            # temporary clamp to 1
-            # concurrent exports jumble export time and cause out-of-order sort
-            max_concurrent_exports = 1
+            # assume (in the worst case) that each scan requires 3GB to process
+            max_concurrent_exports = int(avail_gb / 3)
             # don't over-stress low-core CPUs
             if max_concurrent_exports > avail_cpus:
                 max_concurrent_exports = avail_cpus
