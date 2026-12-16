@@ -340,7 +340,10 @@ class ProcessingPipeline(QObject):
                                    'root.tonemap_style', 'root.out_saturation',
                                    'root.agx_contrast', 'root.agx_shoulder', 'root.agx_toe',
                                    'root.noritsu_contrast',
-                                   'root.frontier_contrast']
+                                   'root.frontier_contrast',
+                                   'root.minilab_contrast',
+                                   'root.minilab_shoulder', 'root.minilab_toe',
+                                   'root.minilab_channel_weight']
                 if 'root.ffc_image' in changes or 'root.ffc_image' in type_changes:
                     print("ffc_image changed!", file=sys.stderr)
                     if self.edit_params.ffc_image:
@@ -590,6 +593,12 @@ class ProcessingPipeline(QObject):
                                                           gamma=ep.frontier_contrast,
                                                           shoulder=1.22,
                                                           toe=0.98)
+                elif ep.tonemap_style == 'minilab':
+                    self.final_preview = standard_tonemap(self.final_preview,
+                                                          channel_weight=ep.minilab_channel_weight,
+                                                          gamma=ep.minilab_contrast,
+                                                          shoulder=ep.minilab_shoulder,
+                                                          toe=ep.minilab_toe)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -728,6 +737,13 @@ class ProcessingPipeline(QObject):
                                      gamma=ep.frontier_contrast,
                                      shoulder=1.22,
                                      toe=0.98)
+                elif ep.tonemap_style == 'minilab':
+                    standard_tonemap(working_image,
+                                     out=working_image,
+                                     channel_weight=ep.minilab_channel_weight,
+                                     gamma=ep.minilab_contrast,
+                                     shoulder=ep.minilab_shoulder,
+                                     toe=ep.minilab_toe)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

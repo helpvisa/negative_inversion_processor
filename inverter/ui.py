@@ -373,6 +373,7 @@ class ToolPanel(QWidget):
         self.tonemap_combobox.addItem("Telecine", userData="tele")
         self.tonemap_combobox.addItem("Noritsu", userData="noritsu")
         self.tonemap_combobox.addItem("Frontier", userData="frontier")
+        self.tonemap_combobox.addItem("Minilab", userData="minilab")
         self.tonemap_combobox.setCurrentIndex(0)
         # various contrast sliders for the different tonemappers
         tonemap_contrast_layout = QVBoxLayout()
@@ -390,12 +391,30 @@ class ToolPanel(QWidget):
                                                      0.25, 5.0, 1.08, 500)
         self.frontier_contrast_slider = LabeledSlider("Frontier Curve Gamma",
                                                       0.25, 5.0, 1.34, 500)
+        minilab_layout = QHBoxLayout()
+        self.minilab_contrast_slider = LabeledSlider("Curve Gamma",
+                                                     0.25, 5.0, 1.2, 500)
+        self.minilab_shoulder_slider = LabeledSlider("Curve Shoulder",
+                                                     0.1, 3.0, 1.0, 500)
+        self.minilab_toe_slider = LabeledSlider("Curve Toe",
+                                                0.1, 3.0, 1.0, 500)
+        self.minilab_weight_slider = LabeledSlider("Channel Weight",
+                                                   0.0, 1.0, 0.0, 500)
+        minilab_layout.addWidget(self.minilab_contrast_slider)
+        minilab_layout.addWidget(self.minilab_shoulder_slider)
+        minilab_layout.addWidget(self.minilab_toe_slider)
+        minilab_layout.addWidget(self.minilab_weight_slider)
         # disable noritsu and frontier sliders by default since agx is default
         self.noritsu_contrast_slider.setVisible(False)
         self.frontier_contrast_slider.setVisible(False)
+        self.minilab_contrast_slider.setVisible(False)
+        self.minilab_shoulder_slider.setVisible(False)
+        self.minilab_toe_slider.setVisible(False)
+        self.minilab_weight_slider.setVisible(False)
         tonemap_contrast_layout.addLayout(agx_layout)
         tonemap_contrast_layout.addWidget(self.noritsu_contrast_slider)
         tonemap_contrast_layout.addWidget(self.frontier_contrast_slider)
+        tonemap_contrast_layout.addLayout(minilab_layout)
         self.lut_checkbox = QCheckBox("Apply LUT")
         tonemap_checkbox_layout.addWidget(self.tonemap_checkbox)
         tonemap_checkbox_layout.addWidget(self.tonemap_combobox)
@@ -444,6 +463,10 @@ class ToolPanel(QWidget):
                            self.agx_toe_slider,
                            self.noritsu_contrast_slider,
                            self.frontier_contrast_slider,
+                           self.minilab_contrast_slider,
+                           self.minilab_shoulder_slider,
+                           self.minilab_toe_slider,
+                           self.minilab_weight_slider,
                            self.lut_checkbox,
                            self.lut_input_combobox,
                            self.lut_output_combobox])
@@ -917,6 +940,10 @@ class EditingDisplay(QWidget):
         tp.agx_toe_slider.setVisible(False)
         tp.noritsu_contrast_slider.setVisible(False)
         tp.frontier_contrast_slider.setVisible(False)
+        tp.minilab_contrast_slider.setVisible(False)
+        tp.minilab_shoulder_slider.setVisible(False)
+        tp.minilab_toe_slider.setVisible(False)
+        tp.minilab_weight_slider.setVisible(False)
         # then conditionally enable
         tonemapper = tp.tonemap_combobox.currentData()
         if tonemapper == 'agx':
@@ -927,6 +954,11 @@ class EditingDisplay(QWidget):
             tp.noritsu_contrast_slider.setVisible(True)
         elif tonemapper == 'frontier':
             tp.frontier_contrast_slider.setVisible(True)
+        elif tonemapper == 'minilab':
+            tp.minilab_contrast_slider.setVisible(True)
+            tp.minilab_shoulder_slider.setVisible(True)
+            tp.minilab_toe_slider.setVisible(True)
+            tp.minilab_weight_slider.setVisible(True)
             
 
     def update_edit_params(self):
@@ -975,6 +1007,10 @@ class EditingDisplay(QWidget):
         ep.agx_toe = tp.agx_toe_slider.value()
         ep.noritsu_contrast = tp.noritsu_contrast_slider.value()
         ep.frontier_contrast = tp.frontier_contrast_slider.value()
+        ep.minilab_contrast = tp.minilab_contrast_slider.value()
+        ep.minilab_shoulder = tp.minilab_shoulder_slider.value()
+        ep.minilab_toe = tp.minilab_toe_slider.value()
+        ep.minilab_channel_weight = tp.minilab_weight_slider.value()
         ep.slope = tp.slope_slider.value()
         ep.offset = tp.offset_slider.value()
         ep.power = tp.power_slider.value()
@@ -1051,6 +1087,10 @@ class EditingDisplay(QWidget):
         tp.agx_toe_slider.setValue(ep.agx_toe)
         tp.noritsu_contrast_slider.setValue(ep.noritsu_contrast)
         tp.frontier_contrast_slider.setValue(ep.frontier_contrast)
+        tp.minilab_contrast_slider.setValue(ep.minilab_contrast)
+        tp.minilab_shoulder_slider.setValue(ep.minilab_shoulder)
+        tp.minilab_toe_slider.setValue(ep.minilab_toe)
+        tp.minilab_weight_slider.setValue(ep.minilab_channel_weight)
         tp.slope_slider.setValue(ep.slope)
         tp.offset_slider.setValue(ep.offset)
         tp.power_slider.setValue(ep.power)
