@@ -142,7 +142,7 @@ def interpolate_lut_planes_inplace(chunk: np.ndarray,
         flat[:, c] = out_c
 
 
-def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
+def aces_tonemap(image_data, out: np.ndarray = None):
     """
     ACES-style tonemapping from HDR to 0.0 <-> 1.0.
     Converts to ACES colour space before re-converting back to Linear Rec.2020.
@@ -171,9 +171,7 @@ def aces_tonemap(image_data, toe: float = 0.0, out: np.ndarray = None):
         # skip if image is grayscale (only 1 dimension)
         if not is_grayscale:
             v = v @ mat_in.T
-        # slightly lift midtones, to account for steep toe
-        np.power(v, working_dtype.type(0.8), out=v)
-        a = v * (v + 0.0245786) - (0.000090537 * toe)
+        a = v * (v + 0.0245786) - 0.000090537
         b = v * (0.983729 * v + 0.4329510) + 0.238081
         np.divide(a, b, out=a)
         # apply aces -> linear rec.2020
@@ -358,9 +356,9 @@ def standard_tonemap(image_data,
 
 def telecine_tonemap(image_data,
                      knee_start: float = 0.45,
-                     white_point: float = 4.00,
+                     white_point: float = 6.00,
                      black_lift: float = 0.006,
-                     gamut_threshold: float = 0.88,
+                     gamut_threshold: float = 0.89,
                      gamut_limit: float = 1.12,
                      out: np.ndarray = None):
     """

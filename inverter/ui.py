@@ -374,6 +374,28 @@ class ToolPanel(QWidget):
         self.tonemap_combobox.addItem("Noritsu", userData="noritsu")
         self.tonemap_combobox.addItem("Frontier", userData="frontier")
         self.tonemap_combobox.setCurrentIndex(0)
+        # various contrast sliders for the different tonemappers
+        tonemap_contrast_layout = QVBoxLayout()
+        agx_layout = QHBoxLayout()
+        self.agx_contrast_slider = LabeledSlider("AgX Contrast",
+                                                 1.0, 7.0, 3.0, 500)
+        self.agx_shoulder_slider = LabeledSlider("AgX Shoulder",
+                                                 0.1, 5.0, 1.8, 500)
+        self.agx_toe_slider = LabeledSlider("AgX Toe",
+                                            0.1, 5.0, 2.4, 500)
+        agx_layout.addWidget(self.agx_contrast_slider)
+        agx_layout.addWidget(self.agx_shoulder_slider)
+        agx_layout.addWidget(self.agx_toe_slider)
+        self.noritsu_contrast_slider = LabeledSlider("Noritsu Curve Gamma",
+                                                     0.25, 5.0, 1.08, 500)
+        self.frontier_contrast_slider = LabeledSlider("Frontier Curve Gamma",
+                                                      0.25, 5.0, 1.34, 500)
+        # disable noritsu and frontier sliders by default since agx is default
+        self.noritsu_contrast_slider.setVisible(False)
+        self.frontier_contrast_slider.setVisible(False)
+        tonemap_contrast_layout.addLayout(agx_layout)
+        tonemap_contrast_layout.addWidget(self.noritsu_contrast_slider)
+        tonemap_contrast_layout.addWidget(self.frontier_contrast_slider)
         self.lut_checkbox = QCheckBox("Apply LUT")
         tonemap_checkbox_layout.addWidget(self.tonemap_checkbox)
         tonemap_checkbox_layout.addWidget(self.tonemap_combobox)
@@ -402,6 +424,7 @@ class ToolPanel(QWidget):
         tonemap_layout.addLayout(look_tweak_layout)
         tonemap_layout.addLayout(final_adjustments_layout)
         tonemap_layout.addLayout(tonemap_checkbox_layout)
+        tonemap_layout.addLayout(tonemap_contrast_layout)
         tonemap_layout.addWidget(self.lut_checkbox)
         tonemap_layout.addLayout(lut_label_layout)
         tonemap_layout.addLayout(lut_layout)
@@ -416,6 +439,11 @@ class ToolPanel(QWidget):
                            self.exposure_slider,
                            self.tonemap_checkbox,
                            self.tonemap_combobox,
+                           self.agx_contrast_slider,
+                           self.agx_shoulder_slider,
+                           self.agx_toe_slider,
+                           self.noritsu_contrast_slider,
+                           self.frontier_contrast_slider,
                            self.lut_checkbox,
                            self.lut_input_combobox,
                            self.lut_output_combobox])
@@ -882,6 +910,23 @@ class EditingDisplay(QWidget):
             tp.crop_height_slider.setEnabled(True)
         else:
             tp.crop_height_slider.setEnabled(False)
+        # update tonemapping sliders
+        # first hide everything
+        tp.agx_contrast_slider.setVisible(False)
+        tp.agx_shoulder_slider.setVisible(False)
+        tp.agx_toe_slider.setVisible(False)
+        tp.noritsu_contrast_slider.setVisible(False)
+        tp.frontier_contrast_slider.setVisible(False)
+        # then conditionally enable
+        tonemapper = tp.tonemap_combobox.currentData()
+        if tonemapper == 'agx':
+            tp.agx_contrast_slider.setVisible(True)
+            tp.agx_shoulder_slider.setVisible(True)
+            tp.agx_toe_slider.setVisible(True)
+        elif tonemapper == 'noritsu':
+            tp.noritsu_contrast_slider.setVisible(True)
+        elif tonemapper == 'frontier':
+            tp.frontier_contrast_slider.setVisible(True)
             
 
     def update_edit_params(self):
@@ -925,6 +970,11 @@ class EditingDisplay(QWidget):
         ep.final_exposure = tp.exposure_slider.value()
         ep.tonemap = tp.tonemap_checkbox.isChecked()
         ep.tonemap_style = tp.tonemap_combobox.currentData()
+        ep.agx_contrast = tp.agx_contrast_slider.value()
+        ep.agx_shoulder = tp.agx_shoulder_slider.value()
+        ep.agx_toe = tp.agx_toe_slider.value()
+        ep.noritsu_contrast = tp.noritsu_contrast_slider.value()
+        ep.frontier_contrast = tp.frontier_contrast_slider.value()
         ep.slope = tp.slope_slider.value()
         ep.offset = tp.offset_slider.value()
         ep.power = tp.power_slider.value()
@@ -996,6 +1046,11 @@ class EditingDisplay(QWidget):
         tp.final_contrast_slider.setValue(ep.final_contrast)
         tp.exposure_slider.setValue(ep.final_exposure)
         tp.tonemap_checkbox.setChecked(ep.tonemap)
+        tp.agx_contrast_slider.setValue(ep.agx_contrast)
+        tp.agx_shoulder_slider.setValue(ep.agx_shoulder)
+        tp.agx_toe_slider.setValue(ep.agx_toe)
+        tp.noritsu_contrast_slider.setValue(ep.noritsu_contrast)
+        tp.frontier_contrast_slider.setValue(ep.frontier_contrast)
         tp.slope_slider.setValue(ep.slope)
         tp.offset_slider.setValue(ep.offset)
         tp.power_slider.setValue(ep.power)

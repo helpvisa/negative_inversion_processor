@@ -337,7 +337,10 @@ class ProcessingPipeline(QObject):
                                    'root.sharpening', 'root.final_contrast',
                                    'root.lut', 'root.lut_name',
                                    'root.lut_input_cs', 'root.lut_output_cs',
-                                   'root.tonemap_style', 'root.out_saturation']
+                                   'root.tonemap_style', 'root.out_saturation',
+                                   'root.agx_contrast', 'root.agx_shoulder', 'root.agx_toe',
+                                   'root.noritsu_contrast',
+                                   'root.frontier_contrast']
                 if 'root.ffc_image' in changes or 'root.ffc_image' in type_changes:
                     print("ffc_image changed!", file=sys.stderr)
                     if self.edit_params.ffc_image:
@@ -572,17 +575,21 @@ class ProcessingPipeline(QObject):
                                                   ep.out_saturation)
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
-                    self.final_preview = agx_tonemap(self.final_preview)
+                    self.final_preview = agx_tonemap(self.final_preview,
+                                                     contrast=ep.agx_contrast,
+                                                     shoulder_power=ep.agx_shoulder,
+                                                     toe_power=ep.agx_toe)
                 elif ep.tonemap_style == 'tele':
                     self.final_preview = telecine_tonemap(self.final_preview)
                 elif ep.tonemap_style == 'noritsu':
-                    self.final_preview = standard_tonemap(self.final_preview)
+                    self.final_preview = standard_tonemap(self.final_preview,
+                                                          gamma=ep.noritsu_contrast)
                 elif ep.tonemap_style == 'frontier':
                     self.final_preview = standard_tonemap(self.final_preview,
                                                           channel_weight=1.0,
-                                                          gamma=1.4,
-                                                          shoulder=1.3,
-                                                          toe=1.45)
+                                                          gamma=ep.frontier_contrast,
+                                                          shoulder=1.22,
+                                                          toe=0.98)
                 else:
                     self.final_preview = aces_tonemap(self.final_preview)
             if ep.lut:
@@ -704,18 +711,23 @@ class ProcessingPipeline(QObject):
                              out=working_image)
             if ep.tonemap:
                 if ep.tonemap_style == 'agx':
-                    agx_tonemap(working_image, out=working_image)
+                    agx_tonemap(working_image, out=working_image,
+                                contrast=ep.agx_contrast,
+                                shoulder_power=ep.agx_shoulder,
+                                toe_power=ep.agx_toe)
                 elif ep.tonemap_style == 'tele':
                     telecine_tonemap(working_image, out=working_image)
                 elif ep.tonemap_style == 'noritsu':
-                    standard_tonemap(working_image, out=working_image)
+                    standard_tonemap(working_image,
+                                     gamma=ep.noritsu_contrast,
+                                     out=working_image)
                 elif ep.tonemap_style == 'frontier':
                     standard_tonemap(working_image,
                                      out=working_image,
                                      channel_weight=1.0,
-                                     gamma=1.4,
-                                     shoulder=1.3,
-                                     toe=1.45)
+                                     gamma=ep.frontier_contrast,
+                                     shoulder=1.22,
+                                     toe=0.98)
                 else:
                     aces_tonemap(working_image, out=working_image)
             if ep.lut:

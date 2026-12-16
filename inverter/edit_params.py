@@ -87,6 +87,15 @@ class EditParams:
     lut_output_cs: str = "sRGB"
     tonemap: bool = False
     tonemap_style: str = "agx"
+    agx_contrast: float = 3.0
+    agx_shoulder: float = 1.8
+    agx_toe: float = 2.4
+    noritsu_contrast: float = 1.08
+    frontier_contrast: float = 1.34
+    minilab_contrast: float = 1.2
+    minilab_shoulder: float = 1.0
+    minilab_toe: float = 1.0
+    minilab_channel_weight: float = 0.0
     sharpening: float = 0.0
     in_saturation: float = 1.0
     out_saturation: float = 1.0
